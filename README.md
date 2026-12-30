@@ -1,5 +1,37 @@
 # CX-30 OBD
 
-Web dashboard za Mazdu CX-30 preko ELM327 adaptera (Bluetooth 3.0 na Androidu, BLE na iPhoneu kroz Bluefy).
+Dashboard za ELM327 OBD adapter u pregledniku, prilagođen Mazdi CX-30 (2021, e-Skyactiv X). Bez instalacije i bez slanja podataka: sve ostaje na uređaju.
 
-Testovi: `node --test test/*.test.js`
+Otvori: https://skylon32.github.io/cx30-obd/
+
+## Što radi
+
+- **Vožnja**: brzina, okretaji, potrošnja, način rada motora (normalna ili siromašna smjesa), sažetak vožnje
+- **Stanje**: svi statusi auta na jednom mjestu, i bez veze (zadnje očitanje)
+- **Podaci**: svi parametri uživo, grafovi do 15 minuta
+- **Povijest**: vožnje se snimaju same; grafovi i izvoz u CSV
+- **Dijagnostika**: greške s opisima, rezultati testova (mode 06), popis modula, istraživanje sirovih podataka
+- Upozorenja s podesivim granicama, tamna i svijetla tema, rad bez interneta
+
+Dashboard samo čita. Jedina naredba koja mijenja stanje auta je brisanje grešaka (mode 04), uz potvrdu.
+
+## Uređaji
+
+| Adapter | Preglednik |
+|---|---|
+| Bluetooth 3.0 (SPP), npr. Vgate iCar | Chrome 138+ na Androidu, Chrome ili Edge na računalu |
+| Bluetooth LE | Chrome na Androidu, Bluefy na iPhoneu (nije isprobano na uređaju) |
+
+Klasični Bluetooth 3.0 adapter ne radi s iPhoneom.
+
+## Razvoj
+
+Nema ovisnosti ni builda. Prije objave pokreni:
+
+    node tools/build-sw.mjs
+    node --test test/*.test.js
+
+## Izvori
+
+- Mazdini podaci (oznake i formule u `js/mazda.js`): [OBDb/Mazda-CX-30](https://github.com/OBDb/Mazda-CX-30), licenca [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), prilagođeno. `js/mazda.js` je pod istom licencom.
+- Font Barlow Semi Condensed, SIL Open Font License (`fonts/LICENSE`)

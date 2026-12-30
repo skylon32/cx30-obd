@@ -1,5 +1,7 @@
 // Čiste funkcije: parsiranje ELM327 odgovora (CAN, ATH1, ATS1) i dekodiranje OBD-II.
 
+import { PIDS } from './pids.js';
+
 // Vraća [{ecu, data}] sa sastavljenim ISO-TP porukama. Nepotpune poruke se odbacuju.
 export function parseFrames(text) {
   const done = [];
@@ -43,36 +45,18 @@ export function supportedPids(base, bytes) {
   return out;
 }
 
-const pct = a => a * 100 / 255;
-const temp = a => a - 40;
-const trim = a => (a - 128) * 100 / 128;
-const word = (a, b) => a * 256 + b;
-
-// n = broj bajtova, d = broj decimala za prikaz
-export const PIDS = {
-  0x0C: { label: 'Okretaji', unit: 'o/min', n: 2, d: 0, f: (a, b) => word(a, b) / 4 },
-  0x0D: { label: 'Brzina', unit: 'km/h', n: 1, d: 0, f: a => a },
-  0x05: { label: 'Rashladna tekućina', unit: '°C', n: 1, d: 0, f: temp },
-  0x5C: { label: 'Temperatura ulja', unit: '°C', n: 1, d: 0, f: temp },
-  0x0F: { label: 'Usisni zrak', unit: '°C', n: 1, d: 0, f: temp },
-  0x46: { label: 'Vanjska temperatura', unit: '°C', n: 1, d: 0, f: temp },
-  0x3C: { label: 'Temperatura katalizatora', unit: '°C', n: 2, d: 0, f: (a, b) => word(a, b) / 10 - 40 },
-  0x04: { label: 'Opterećenje motora', unit: '%', n: 1, d: 0, f: pct },
-  0x49: { label: 'Papučica gasa', unit: '%', n: 1, d: 0, f: pct },
-  0x11: { label: 'Zaklopka gasa', unit: '%', n: 1, d: 0, f: pct },
-  0x0B: { label: 'Tlak u usisu (MAP)', unit: 'kPa', n: 1, d: 0, f: a => a },
-  0x33: { label: 'Atmosferski tlak', unit: 'kPa', n: 1, d: 0, f: a => a },
-  0x10: { label: 'Protok zraka (MAF)', unit: 'g/s', n: 2, d: 1, f: (a, b) => word(a, b) / 100 },
-  0x06: { label: 'Fuel trim kratkoročni', unit: '%', n: 1, d: 1, f: trim },
-  0x07: { label: 'Fuel trim dugoročni', unit: '%', n: 1, d: 1, f: trim },
-  0x44: { label: 'Zadana lambda', unit: 'λ', n: 2, d: 2, f: (a, b) => word(a, b) * 2 / 65536 },
-  0x0E: { label: 'Predpaljenje', unit: '°', n: 1, d: 1, f: a => a / 2 - 64 },
-  0x23: { label: 'Tlak goriva (rail)', unit: 'kPa', n: 2, d: 0, f: (a, b) => word(a, b) * 10 },
-  0x5E: { label: 'Potrošnja', unit: 'L/h', n: 2, d: 2, f: (a, b) => word(a, b) / 20 },
-  0x2F: { label: 'Razina goriva', unit: '%', n: 1, d: 0, f: pct },
-  0x42: { label: 'Napon upravljačke jedinice', unit: 'V', n: 2, d: 2, f: (a, b) => word(a, b) / 1000 },
-  0x1F: { label: 'Vrijeme od pokretanja', unit: 's', n: 2, d: 0, f: word },
-};
+// Odgovor na više PID-ova odjednom: [pid, bajtovi, pid, bajtovi...] -> {pid: vrijednost}
+export function splitBatch(bytes) {
+  const out = {};
+  for (let i = 0; i < bytes.length;) {
+    const def = PIDS[bytes[i]];
+    if (!def || i + 1 + def.n > bytes.length) break;
+    const v = def.f(...bytes.slice(i + 1, i + 1 + def.n));
+    if (v !== undefined) out[bytes[i]] = v;
+    i += 1 + def.n;
+  }
+  return out;
+}
 
 export function dtcName(a, b) {
   return 'PCBU'[a >> 6] + ((a >> 4) & 3) + (a & 15).toString(16).toUpperCase()

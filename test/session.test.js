@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Elm } from '../session.js';
-import { DemoTransport } from '../transports.js';
+import { Elm } from '../js/session.js';
+import { DemoTransport } from '../js/demo.js';
 
 // lažni adapter: odgovori iz mape, ostalo šuti
 function fake(map) {
@@ -160,4 +160,87 @@ test('modul koji ne odgovori na 0A se prijavi (stvarni CX-30 log)', async () => 
   const sent = t.sent.map(s => s.trim());
   assert.ok(sent.indexOf('ATSTFF') < sent.indexOf('03'));
   assert.ok(sent.lastIndexOf('ATST32') > sent.indexOf('0A'));
+});
+
+test('skupno čitanje: prepoznaje podršku i daje iste vrijednosti', async () => {
+  const t = new DemoTransport({ delay: 0 });
+  const elm = new Elm(t);
+  const info = await elm.init();
+  assert.equal(info.batch, 6);
+  const v = await elm.readBatch([0x42, 0x0F, 0x33]);
+  assert.equal(v[0x0F], 23);
+  assert.equal(v[0x33], 101);
+});
+
+test('skupno čitanje: adapter bez podrške pada na jedan po jedan', async () => {
+  const t = fake({ '0100': '7E8 06 41 00 18 18 00 00', '010C': '7E8 04 41 0C 0A EB' });
+  const elm = new Elm(t);
+  elm.timeouts.pid = 10;
+  const send = t.write;
+  t.write = async s => /^01....+/.test(s) && s.length > 5 ? void queueMicrotask(() => t.onData('?\r\r>')) : send(s);
+  assert.equal((await elm.init()).batch, 1);
+});
+
+test('dopušteno je samo čitanje', async () => {
+  const t = fake({});
+  const elm = new Elm(t);
+  for (const cmd of ['04', '2E0001FF', '1101', '14FFFFFF', '3101FF00', '27 01', '1003', 'ATPP2CSV81', '0104\r04', '2F000103']) {
+    await assert.rejects(elm.send(cmd), /nije dopuštena/, cmd);
+  }
+  assert.deepEqual(t.sent, []);
+  // brisanje samo kroz clearDtcs, i odmah zatim opet zabranjeno
+  t.write = async s => { t.sent.push(s); queueMicrotask(() => t.onData('7E8 01 44\r\r>')); };
+  assert.equal((await elm.clearDtcs()).ok, true);
+  await assert.rejects(elm.send('04'), /nije dopuštena/);
+});
+
+test('VIN ne ide u log', async () => {
+  const elm = new Elm(new DemoTransport({ delay: 0 }));
+  const lines = [];
+  elm.log = l => lines.push(l);
+  const id = await elm.identity();
+  assert.equal(id.vin, 'JMZDEMO0000000000');
+  assert.equal(id.ecus['7E8'].name, 'ECM-EngineControl');
+  assert.ok(id.fuel.l100 > 5 && id.fuel.l100 < 9);
+  assert.ok(!lines.join('\n').includes('4A 4D 5A'));
+});
+
+test('moduli: pronalazak, greške i povratak na zadani header', async () => {
+  const t = new DemoTransport({ delay: 0 });
+  const elm = new Elm(t);
+  await elm.init();
+  const found = await elm.scanModules();
+  assert.deepEqual(found, [0x720, 0x723, 0x726, 0x760, 0x7E0, 0x7E1]);
+  const bcm = await elm.moduleInfo(0x726);
+  assert.equal(bcm.ids['Sustav'], 'BCM');
+  assert.deepEqual(bcm.dtcs, [{ code: 'B1310', sub: '11', active: false, pending: false, confirmed: true }]);
+  assert.equal((await elm.moduleInfo(0x720)).dtcs, null);
+  assert.equal(t.target, 0x7DF);
+});
+
+test('moduli se ne pretražuju u vožnji', async () => {
+  const elm = new Elm(fake({ '010D': '7E8 03 41 0D 32' }));
+  elm.can11 = true;
+  await assert.rejects(elm.scanModules(), /auto stoji/);
+});
+
+test('čitanje uživo ne upada dok je postavljen header modula', async () => {
+  const t = new DemoTransport({ delay: 0 });
+  const elm = new Elm(t);
+  await elm.init();
+  const [mod, live] = await Promise.all([elm.moduleInfo(0x7E1), elm.readBatch([0x0C, 0x0F])]);
+  assert.equal(mod.ids['Sustav'], 'TCM');
+  assert.equal(live[0x0F], 23);
+});
+
+test('tvornički podaci: samo oni koji odgovore', async () => {
+  const t = new DemoTransport({ delay: 0 });
+  const elm = new Elm(t);
+  await elm.init();
+  const v = await elm.readFactory(['x726d922', 'x726d926', 'x726dd01']);
+  assert.equal(v.x726d922.toFixed(2), '2.40');
+  assert.equal(v.x726d926, 18);
+  assert.equal(v.x726dd01, 43200);
+  assert.deepEqual(await elm.readFactory(['x7604028'].map(() => 'x7602b00')), {});
+  assert.equal(t.target, 0x7DF);
 });

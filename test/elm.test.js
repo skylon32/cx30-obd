@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseFrames, supportedPids, PIDS, decodeDtcs, csv } from '../elm.js';
+import { parseFrames, supportedPids, splitBatch, decodeDtcs, csv } from '../js/elm.js';
+import { PIDS, plan } from '../js/pids.js';
 
 test('jedan okvir, dva ECU-a', () => {
   const f = parseFrames('SEARCHING...\r7E8 06 41 00 BE 3F A8 13 \r7E9 06 41 00 98 18 00 01 \r');
@@ -49,4 +50,20 @@ test('CSV za hrvatski Excel', () => {
   const out = csv([{ id: 'a', label: 'Napon', unit: 'V' }],
     [{ t: new Date(2026, 11, 30, 15, 0, 5, 7), v: { a: 14.25 } }, { t: new Date(2026, 11, 30, 15, 0, 6), v: {} }]);
   assert.equal(out, '\ufeffVrijeme;Napon [V]\r\n2026-12-30 15:00:05.007;14,25\r\n2026-12-30 15:00:06.000;\r\n');
+});
+
+test('više PID-ova u jednom odgovoru (višeokvirno)', () => {
+  const [f] = parseFrames('7E8 10 0E 41 0C 0A EB 0D 00 \r7E8 21 05 76 04 3F 0B 1D 11 \r7E8 22 1F AA AA AA AA AA AA');
+  const v = splitBatch(f.data.slice(1));
+  assert.deepEqual(Object.keys(v).map(Number), [0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x11]);
+  assert.equal(v[0x0C], 698.75);
+  assert.equal(v[0x05], 78);
+  assert.equal(v[0x0B], 29);
+});
+
+test('raspored: brze veličine, boost i bez statičnih', () => {
+  const p = plan([0x0C, 0x0D, 0x10, 0x0B, 0x49, 0x04, 0x05, 0x44, 0x31, 0x2F], 6, [0x05]);
+  assert.deepEqual(p.fast, [[0x0C, 0x0D, 0x10, 0x0B, 0x49, 0x04], [0x05]]);
+  assert.deepEqual(p.mid, [[0x44]]);
+  assert.deepEqual(p.slow, [[0x2F]]);
 });
