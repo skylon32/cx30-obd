@@ -5,6 +5,7 @@ import { PIDS, withUnit } from '../pids.js';
 import { FACTORY, MODULE_NAMES } from '../mazda.js';
 import { dtcText } from '../dtc-hr.js';
 import { hex } from '../decode.js';
+import { modulesText } from '../report.js';
 import { compile, customs, addCustom } from '../custom.js';
 import { checksPart } from './checks.js';
 
@@ -67,8 +68,9 @@ function modulePart(root) {
   let stop = null;
   const run = h('button.primary', { onclick: scan }, 'Pretraži module');
   const probe = h('button', { onclick: () => probeFactory().catch(e => toast(e.message)) }, 'Ponovno ispitaj Mazdine podatke');
-  root.append(h('p.note', 'Pronalazi upravljačke jedinice, njihove verzije softvera i greške, uključujući kočnice, karoseriju i zračne jastuke ako ih auto pokazuje kroz OBD. Radi samo dok auto stoji, traje do minute. Greške ovih modula dashboard ne briše.'),
-    h('div.toolbar', run, probe), info, out);
+  const share = h('button', { onclick: () => copy(modulesText(state.modules, state.factory)), title: 'Bez broja šasije' }, 'Kopiraj module');
+  root.append(h('p.note', 'Pronalazi upravljačke jedinice, njihove verzije softvera i greške, uključujući kočnice, karoseriju i zračne jastuke ako ih auto pokazuje kroz OBD. Radi samo dok auto stoji, traje nekoliko minuta. Greške ovih modula dashboard ne briše.'),
+    h('div.toolbar', run, share, probe), info, out);
   async function scan() {
     if (stop) { stop.abort(); return; }
     stop = new AbortController();
@@ -77,10 +79,11 @@ function modulePart(root) {
     try {
       const s = session();
       const found = await s.scanModules((p, f) => { info.textContent = `Pretražujem ${Math.round(p * 100)} %, pronađeno ${f.length}`; }, signal);
-      const list = [];
+      const list = [], begun = Date.now();
       for (const req of found) {
         if (signal.aborted) break;
-        info.textContent = `Čitam: ${moduleName(req)} (${hex(req, 3)})`;
+        const n = list.length, left = n && Math.ceil((Date.now() - begun) / n * (found.length - n) / 5000) * 5;
+        info.textContent = `Čitam modul ${n + 1} od ${found.length}: ${moduleName(req)} (${hex(req, 3)})${left ? `, još oko ${left} s` : ''}`;
         list.push({ req, ...await s.moduleInfo(req) });
       }
       info.textContent = signal.aborted ? 'Zaustavljeno. Prikazan je zadnji potpuni rezultat.' : `Pronađeno modula: ${list.length}`;
@@ -92,6 +95,7 @@ function modulePart(root) {
   }
   const draw = () => {
     run.disabled = !stop && (!online() || !!state.busy);
+    share.disabled = !!stop || !state.modules;
     probe.disabled = !!stop || !online() || !!state.busy;
     const m = state.modules;
     const f = state.factory;

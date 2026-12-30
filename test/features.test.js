@@ -5,7 +5,7 @@ import { batteryReport, SpeedCheck, compareTrips } from '../js/checks.js';
 import { csv } from '../js/elm.js';
 import { FACTORY } from '../js/mazda.js';
 import { signal, withUnit } from '../js/pids.js';
-import { reportText } from '../js/report.js';
+import { reportText, modulesText } from '../js/report.js';
 import { Trip } from '../js/fuel.js';
 
 test('formula senzora: prednost, zagrade, predznak, decimalni zarez', () => {
@@ -56,6 +56,13 @@ test('akumulator: neuhvaćen pad i napon punjenja nisu prolaz', () => {
 test('CSV: točka-zarez u nazivu senzora ne pomiče stupce', () => {
   const head = csv([{ id: 'a', label: 'Tlak; "ulje"', unit: 'x' }], []).split('\r\n')[0];
   assert.equal(head, '\ufeffVrijeme;"Tlak; ""ulje"" [x]"');
+});
+
+test('izvoz modula: nazivi, greške i neodgovoreni upiti', () => {
+  const text = modulesText({ at: 0, list: [{ req: 0x754, ids: { Softver: 'ABC-1' }, dtcs: [{ code: 'U0100', sub: '00', confirmed: true }] }, { req: 0x726, ids: {}, dtcs: null }] }, { ids: ['x7e01310'] });
+  assert.match(text, /754 Nepoznat modul\n- Softver: ABC-1\n- Greške: U0100-00 \(potvrđena\)/);
+  assert.match(text, /726 Karoserija \(BCM\)\n- Greške: modul ne daje popis/);
+  assert.match(text, /koji odgovaraju\n7E0\/1310 Motorno ulje\n\nMazdini podaci bez odgovora/);
 });
 
 test('GPS: broji se samo mirna vožnja', () => {
