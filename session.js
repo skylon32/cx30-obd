@@ -132,7 +132,18 @@ export class Elm {
 
   // Vraća {stored, pending, permanent}; null = modul nije dao odgovor (nije isto što i "nema kodova")
   async readDtcs() {
+    // sporiji modul ne smije ispasti: fiksni, najdulji timeout adaptera
+    for (const c of ['ATAT0', 'ATSTFF']) await this.send(c);
+    try {
+      return await this.#readDtcs();
+    } finally {
+      if (!this.#closed) for (const c of ['ATAT1', 'ATST32']) await this.send(c);
+    }
+  }
+
+  async #readDtcs() {
     const out = {};
+    const seen = new Set();
     for (const [key, mode] of [['stored', 3], ['pending', 7], ['permanent', 0x0A]]) {
       const text = await this.send(hex(mode), this.timeouts.dtc);
       const frames = parseFrames(text ?? '');
@@ -143,6 +154,10 @@ export class Elm {
         throw new Error('Čitanje grešaka nije uspjelo: ' + (text ?? 'adapter ne odgovara'));
       }
       out[key] = good.length ? good.flatMap(f => decodeDtcs(f.data).map(code => ({ ecu: f.ecu, code }))) : null;
+      // moduli koji su odgovorili na prethodne upite, a na ovaj nisu
+      const absent = [...seen].filter(ecu => !good.some(f => f.ecu === ecu));
+      if (good.length && absent.length) (out.missing ??= {})[key] = absent;
+      good.forEach(f => seen.add(f.ecu));
     }
     return out;
   }

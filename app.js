@@ -220,6 +220,7 @@ async function readDtcs() {
       out.push(el('h2', title));
       if (!d[key]) out.push(el('p', 'Modul nije odgovorio ili ne podržava upit'));
       else out.push(d[key].length ? table(d[key].map(x => [x.code, 'modul ' + x.ecu])) : el('p', 'Nema kodova'));
+      for (const ecu of d.missing?.[key] ?? []) out.push(el('p', `Modul ${ecu} nije odgovorio, za njega se ne zna`, 'hint'));
     }
     $('#dtcs').replaceChildren(...out);
     // greška u freeze frameu ne smije sakriti već pročitane kodove

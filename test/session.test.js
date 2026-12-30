@@ -14,6 +14,7 @@ function fake(map) {
       const r = map[cmd];
       // prekid (razmak): adapter vraća prompt
       if (s === ' ' && !t.deaf) queueMicrotask(() => t.onData('STOPPED\r\r>'));
+      else if (r === undefined && cmd.startsWith('AT') && !t.deaf) queueMicrotask(() => t.onData('OK\r\r>'));
       else if (r !== undefined) queueMicrotask(() => t.onData(r + '\r\r>'));
     },
     async disconnect() {},
@@ -149,4 +150,14 @@ test('odsječen odgovor motora uz ispravan 7E9 je greška', async () => {
 test('pending/permanent bez odgovora su null, ne prazna lista', async () => {
   const d = await new Elm(fake({ ...ok, '07': 'NO DATA', '0A': '7E8 03 7F 0A 11' })).readDtcs();
   assert.deepEqual(d, { stored: [], pending: null, permanent: null });
+});
+
+test('modul koji ne odgovori na 0A se prijavi (stvarni CX-30 log)', async () => {
+  const t = fake({ '03': '7E9 02 43 00\r7E8 02 43 00', '07': '7E8 02 47 00\r7E9 02 47 00', '0A': '7E9 02 4A 00' });
+  const d = await new Elm(t).readDtcs();
+  assert.deepEqual(d.missing, { permanent: ['7E8'] });
+  // dulji timeout adaptera tijekom čitanja, zatim povratak na zadano
+  const sent = t.sent.map(s => s.trim());
+  assert.ok(sent.indexOf('ATSTFF') < sent.indexOf('03'));
+  assert.ok(sent.lastIndexOf('ATST32') > sent.indexOf('0A'));
 });
