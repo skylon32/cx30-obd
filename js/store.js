@@ -5,11 +5,16 @@ const open = () => new Promise((resolve, reject) => {
     r.result.createObjectStore('trips', { keyPath: 'id' });
     r.result.createObjectStore('chunks', { autoIncrement: true }).createIndex('trip', 'trip');
   };
-  r.onsuccess = () => resolve(r.result);
+  r.onsuccess = () => { r.result.onclose = () => { db = undefined; }; resolve(r.result); };
   r.onerror = () => reject(r.error);
 });
 let db;
+// Preglednik može sam zatvoriti bazu; jednom pokušaj ponovno s novom vezom
 async function tx(stores, mode, fn) {
+  try { return await once(stores, mode, fn); }
+  catch { db = undefined; return once(stores, mode, fn); }
+}
+async function once(stores, mode, fn) {
   const d = await (db ??= open());
   return new Promise((resolve, reject) => {
     const t = d.transaction(stores, mode);

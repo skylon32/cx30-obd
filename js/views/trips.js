@@ -1,6 +1,6 @@
 // Povijest vožnji: popis, sažetak, grafovi i izvoz u CSV.
 import { h, num, duration, stamp, ask, toast } from '../ui.js';
-import { on, flush, state } from '../live.js';
+import { on, flush, state, deleteTrip } from '../live.js';
 import * as store from '../store.js';
 import { signal, PIDS } from '../pids.js';
 import { csv } from '../elm.js';
@@ -38,7 +38,7 @@ export default {
       trips = await store.listTrips().catch(() => []);
       empty.hidden = trips.length > 0;
       body.hidden = !trips.length;
-      const total = trips.reduce((s, t) => ({ km: s.km + (t.km || 0), l: s.l + (t.fuelKm ? t.liters : 0), f: s.f + (t.fuelKm || 0) }), { km: 0, l: 0, f: 0 });
+      const total = trips.filter(t => !t.demo).reduce((s, t) => ({ km: s.km + (t.km || 0), l: s.l + (t.fuelKm ? t.liters : 0), f: s.f + (t.fuelKm || 0) }), { km: 0, l: 0, f: 0 });
       list.replaceChildren(
         h('p.note', `Ukupno ${num(total.km)} km${total.f > 1 ? `, prosjek ${num(total.l / total.f * 100, 1)} L/100 km` : ''}`),
         ...trips.map(t => h('button.trip', { ariaPressed: String(t.id === open), onclick: () => show(t) },
@@ -53,7 +53,9 @@ export default {
       open = trip.id;
       for (const [i, b] of [...list.querySelectorAll('.trip')].entries()) b.ariaPressed = String(trips[i].id === open);
       detail.replaceChildren(h('p.note', 'Učitavam…'));
-      const rows = store.expand(await store.loadRows(trip.id));
+      const saved = await store.loadRows(trip.id);
+      // stara snimka ima pune redove; tamo podatak koji nedostaje stvarno nije očitan
+      const rows = trip.legacy ? saved : store.expand(saved);
       if (open !== trip.id) return;
       const t = new Trip(trip);
       const fact = (label, value) => value && h('div', h('dt', label), h('dd', value));
@@ -68,7 +70,9 @@ export default {
       let chosen = DEFAULTS.filter(id => ids.includes(id));
       if (!chosen.length) chosen = ids.slice(0, 2);
       const series = {};
-      const get = id => series[id] ??= rows.reduce((s, r) => { if (r.v[id] !== undefined) { s.t.push(r.t); s.v.push(r.v[id]); } return s; }, { t: [], v: [] });
+      // stara verzija je tlak goriva spremala u kPa
+      const scale = id => trip.cols?.find(c => String(c.id) === id)?.unit === 'kPa' && signal(id).unit === 'bar' ? 0.01 : 1;
+      const get = id => series[id] ??= rows.reduce((s, r) => { if (r.v[id] !== undefined) { s.t.push(r.t); s.v.push(r.v[id] * scale(id)); } return s; }, { t: [], v: [] });
       let charts = [], hover = null;
       const plots = h('div.plots');
       redraw = () => charts.forEach((c, i) => { const s = get(c.id); c.draw(s.t, s.v, trip.start, Math.max(trip.end, trip.start + 1000), hover, clock, i === charts.length - 1); });
@@ -85,7 +89,7 @@ export default {
           h('button.danger', { onclick: async () => {
             if (state.trip.running && state.trip.start === trip.id && state.conn === 'on') { toast('Ova vožnja još traje'); return; }
             if (!await ask('Obrisati ovu vožnju? Podaci se ne mogu vratiti.', 'Obriši vožnju', true)) return;
-            await store.deleteTrip(trip.id);
+            await deleteTrip(trip.id);
             open = null;
             refresh();
           } }, 'Obriši')), plots);

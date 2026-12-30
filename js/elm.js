@@ -16,12 +16,14 @@ export function parseFrames(text) {
     const b = t.map(x => parseInt(x, 16));
     const type = b[0] >> 4;
     if (type === 0) {
-      done.push({ ecu, data: b.slice(1, 1 + (b[0] & 15)) });
+      const len = b[0] & 15;
+      if (b.length <= len) done.incomplete = true;
+      else if (len) done.push({ ecu, data: b.slice(1, 1 + len) });
     } else if (type === 1) {
       open.set(ecu, { len: ((b[0] & 15) << 8) | b[1], data: b.slice(2), seq: 1 });
     } else if (type === 2) {
       const m = open.get(ecu);
-      if (!m) continue;
+      if (!m) { done.incomplete = true; continue; }   // prvi okvir je izgubljen
       if ((b[0] & 15) !== m.seq) { open.delete(ecu); done.incomplete = true; continue; }
       m.seq = (m.seq + 1) & 15;
       m.data.push(...b.slice(1));

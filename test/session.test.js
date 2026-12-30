@@ -73,12 +73,12 @@ test('zakašnjeli odgovor ne pripada sljedećoj naredbi', async () => {
   assert.equal(await elm.readPid(0x0D), 50);
 });
 
-test('tri timeouta zaredom = veza izgubljena', async () => {
+test('auto šuti, a adapter vraća prompt: veza nije izgubljena', async () => {
   const elm = new Elm(fake({}));
   elm.timeouts.pid = 10;
-  await elm.readPid(0x0C);
-  await elm.readPid(0x0C);
-  await assert.rejects(elm.readPid(0x0C), /odgovara/);
+  for (let i = 0; i < 4; i++) assert.equal(await elm.readPid(0x0C), undefined);
+  assert.equal(elm.timedOut, true);
+  assert.equal(elm.closed, false);
 });
 
 test('NO DATA na PID daje undefined; ECU motora ima prednost', async () => {
@@ -243,4 +243,77 @@ test('tvornički podaci: samo oni koji odgovore', async () => {
   assert.equal(v.x726dd01, 43200);
   assert.deepEqual(await elm.readFactory(['x7604028'].map(() => 'x7602b00')), {});
   assert.equal(t.target, 0x7DF);
+});
+
+const BASE = { ATZ: 'ELM327 v2.1', '0100': '7E8 06 41 00 18 00 00 00\r7E9 06 41 00 18 00 00 00', ATDPN: 'A6', '0104': '7E8 03 41 04 80', '0105': '7E8 03 41 05 80', '010405': '7E8 05 41 04 80 05 80' };
+
+test('motor ne odgovori na 03, mjenjač odgovori: motor je naveden kao nepročitan', async () => {
+  for (const r of ['7E9 02 43 00', '7E8 03 7F 03 22\r7E9 02 43 00', '7E8 02 43 00<RX ERROR\r7E9 02 43 00']) {
+    const elm = new Elm(fake({ ...BASE, '03': r, '07': '7E8 02 47 00\r7E9 02 47 00', '0A': '7E9 02 4A 00' }));
+    await elm.init();
+    const d = await elm.readDtcs().catch(e => e);
+    assert.ok(d instanceof Error || d.missing.stored.includes('7E8'), r);
+  }
+});
+
+test('odsječen kod nije "nema grešaka"', async () => {
+  for (const r of ['7E8 04 43 01', '7E8 02 43 01', '7E8 21 33 03 00 00\r7E9 02 43 00']) {
+    await assert.rejects(new Elm(fake({ ...ok, '03': r })).readDtcs(), /nije uspjelo/, r);
+  }
+});
+
+test('brisanje: motor nije potvrdio', async () => {
+  const elm = new Elm(fake({ ...BASE, '04': '7E9 01 44' }));
+  await elm.init();
+  const r = await elm.clearDtcs();
+  assert.equal(r.ok, false);
+  assert.match(r.message, /7E8/);
+});
+
+test('adapter se sam resetirao: postavke se ponovno pošalju', async () => {
+  const map = { ...BASE };
+  const t = fake(map), elm = new Elm(t);
+  await elm.init();
+  t.sent.length = 0;
+  map['0105'] = '0105\r41 05 80';
+  assert.equal(await elm.readPid(0x05), undefined);
+  map['0105'] = '7E8 03 41 05 80';
+  assert.equal(await elm.readPid(0x05), 88);
+  assert.ok(t.sent.includes('ATH1\r'));
+});
+
+test('filter koji ATAR ne makne ne ostavlja auto nijemim', async () => {
+  let stuck = false;
+  const map = { ...BASE };
+  const t = fake(map), write = t.write;
+  t.write = async s => {
+    const cmd = s.trim();
+    if (/^ATCRA./.test(cmd)) stuck = true;
+    if (cmd === 'ATZ') stuck = false;
+    if (stuck && cmd.startsWith('01')) { t.sent.push(s); queueMicrotask(() => t.onData('NO DATA\r\r>')); return; }
+    return write(s);
+  };
+  const elm = new Elm(t);
+  elm.timeouts.pid = 20;
+  await elm.init();
+  await elm.readFactory(['x726d922']);
+  assert.equal(await elm.readPid(0x05), 88);
+  t.sent.length = 0;
+  await elm.readFactory(['x726d922']);
+  assert.deepEqual(t.sent, []);
+});
+
+test('pretraga modula ne kreće ako se brzina ne može očitati', async () => {
+  const elm = new Elm(fake({ ...BASE, '010D': 'NO DATA' }));
+  await elm.init();
+  await assert.rejects(elm.scanModules(), /Brzina/);
+});
+
+test('mode 06 navodi oznake koje nije pročitao', async () => {
+  const elm = new Elm(fake({ ...BASE, '010D': '7E8 03 41 0D 00', '0600': '7E8 06 46 00 C0 00 00 00', '0601': '7E8 10 0A 46 01 05 0B 01 90\r7E8 21 00 00 02 BC', '0602': 'CAN ERROR' }));
+  await elm.init();
+  const r = await elm.testResults();
+  assert.equal(r.tests.length, 1);
+  assert.deepEqual(r.unread, [2]);
+  await assert.rejects(new Elm(fake({ '010D': '7E8 03 41 0D 00', '0600': 'CAN ERROR' })).testResults(), /popis/);
 });

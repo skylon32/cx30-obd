@@ -1,7 +1,7 @@
 // Upozorenja: pravilo se javlja tek kad uvjet traje dovoljno dugo.
 export const RULES = [
   { id: 'coolant', sig: 0x05, op: '>', limit: 110, unit: '°C', hold: 3, label: 'Previsoka temperatura rashladne tekućine', level: 'bad' },
-  { id: 'oil', sig: 0x5C, op: '>', limit: 130, unit: '°C', hold: 5, label: 'Previsoka temperatura ulja', level: 'bad' },
+  { id: 'oil', sig: 0x5C, alt: 'x7e01310', op: '>', limit: 130, unit: '°C', hold: 5, label: 'Previsoka temperatura ulja', level: 'bad' },
   { id: 'voltlow', sig: 0x42, op: '<', limit: 12, unit: 'V', hold: 10, label: 'Nizak napon', level: 'warn' },
   { id: 'volthigh', sig: 0x42, op: '>', limit: 15.5, unit: 'V', hold: 5, label: 'Previsok napon', level: 'bad' },
   { id: 'ltft', sig: 0x07, op: '±', limit: 15, unit: '%', hold: 30, label: 'Dugoročni fuel trim izvan granica', level: 'warn' },
@@ -20,9 +20,10 @@ export class Alerts {
     const now = [];
     for (const r of RULES) {
       const limit = limits[r.id] === undefined ? r.limit : limits[r.id];
-      if (limit === null || v[r.sig] === undefined || !hit(r.op, v[r.sig], limit)) { delete this.#since[r.id]; continue; }
+      const sig = r.alt && v[r.alt] !== undefined ? r.alt : r.sig;     // Mazdin podatak ako ga auto daje
+      if (limit === null || v[sig] === undefined || !hit(r.op, v[sig], limit)) { delete this.#since[r.id]; continue; }
       this.#since[r.id] ??= t;
-      if (t - this.#since[r.id] >= r.hold * 1000) now.push({ ...r, limit, value: v[r.sig] });
+      if (t - this.#since[r.id] >= r.hold * 1000) now.push({ ...r, sig, limit, value: v[sig] });
     }
     const fresh = now.filter(a => !this.active.some(b => b.id === a.id));
     this.active = now;

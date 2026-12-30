@@ -21,7 +21,7 @@ export const state = {
   conn: 'off',            // off | connecting | on | reconnecting
   message: '', error: '', name: '', info: null, kind: null,
   v: {}, min: {}, max: {}, hist: {}, rate: 0, silent: false, busy: '', tickAt: 0,
-  trip: new Trip(), alerts: [],
+  trip: new Trip(), alerts: [], demo: false, refNm: null, storageError: '',
   status: store.load('status', null),
   modules: store.load('modules', null),
   factory: store.load('factory', null),
@@ -33,10 +33,11 @@ export const on = (event, fn) => { (listeners[event] ??= new Set()).add(fn); ret
 const emit = (event, data) => listeners[event]?.forEach(fn => fn(data));
 
 let elm = null, transport = null, attempt = 0, alerts = new Alerts(), schedule, wakeLock;
-let tripId = null, pendingRows = [], lastRow = {}, lastRowAt = 0, lastFlush = 0;
+let closing = Promise.resolve();
+let tripId = null, pendingRows = [], unsaved = [], writing = Promise.resolve(), lastRow = {}, lastRowAt = 0, lastFlush = 0;
 export const session = () => elm;
 export const liveSignals = () => [...(state.info?.pids ?? []).filter(p => PIDS[p] && !STATIC.includes(p)), 'lph', 'l100',
-  ...(state.v.kw !== undefined ? ['kw'] : []), 'volt', ...(state.factory?.ids ?? []).filter(id => FACTORY[id]?.every)];
+  ...(state.refNm && state.info?.pids.includes(0x62) ? ['kw'] : []), 'volt', ...(state.factory?.ids ?? []).filter(id => FACTORY[id]?.every)];
 
 function log(line) {
   state.log.push(line);
@@ -45,35 +46,49 @@ function log(line) {
 
 function set(patch) { Object.assign(state, patch); emit('conn'); }
 
+// Demo i pravi auto ne smiju dijeliti ništa što je na ekranu
+function switchSource(demo) {
+  if (state.demo === demo) return;
+  const real = key => demo ? null : store.load(key, null);
+  Object.assign(state, { demo, v: {}, min: {}, max: {}, hist: {}, alerts: [], status: real('status'), modules: real('modules'), factory: real('factory') });
+  emit('source'); emit('status'); emit('alerts');
+}
+
+// true = spojeno, false = nije uspjelo, null = u međuvremenu prekinuto ili zamijenjeno drugim spajanjem
 export async function connect(kind, { known, pick } = {}) {
   if (kind !== 'demo') armSound(); else if (settings.sound) armSound();
   const mine = ++attempt;
+  switchSource(kind === 'demo');
   set({ conn: known ? 'reconnecting' : 'connecting', kind, error: '', message: 'Otvaram vezu s adapterom' });
   const link = new TRANSPORTS[kind]({ known, pick });
   transport = link;
   try {
+    await closing;
+    if (mine !== attempt) return null;
     const name = await link.connect();
-    if (mine !== attempt) { await link.disconnect().catch(() => {}); return false; }
+    if (mine !== attempt) { await link.disconnect().catch(() => {}); return null; }
     log('# spojeno: ' + name);
     const s = new Elm(link);
     s.log = log;
-    link.onClose = () => { if (elm === s || mine === attempt) lost(s, 'Veza s adapterom je prekinuta.'); };
+    link.onClose = () => { s.close(); if (elm === s && state.conn === 'on') lost(s, 'Veza s adapterom je prekinuta.'); };
     elm = s;
     set({ message: 'Tražim auto' });
     const info = await s.init();
-    if (mine !== attempt) return false;
+    if (mine !== attempt) return null;
     await start(s, info, name);
-    return true;
+    return mine === attempt ? true : null;
   } catch (e) {
-    if (mine !== attempt) { await link.disconnect().catch(() => {}); return false; }
-    await disconnect(e.name === 'NotFoundError' ? '' : e.message);
-    return false;
+    if (mine !== attempt) { await link.disconnect().catch(() => {}); return null; }
+    const done = disconnect(e.name === 'NotFoundError' ? '' : e.message);
+    const after = attempt;
+    await done;
+    return after === attempt ? false : null;
   }
 }
 
 async function start(s, info, name) {
   schedule = plan(info.pids, info.batch, boosted());
-  Object.assign(state, { info, name, v: {}, min: {}, max: {}, silent: false, rate: 0 });
+  Object.assign(state, { info, name, v: {}, min: {}, max: {}, silent: false, rate: 0, refNm: null, tickAt: Date.now() });
   if (!state.trip.running) state.hist = {};
   alerts = new Alerts();
   state.alerts = [];
@@ -99,12 +114,13 @@ export async function disconnect(error = '') {
   transport = null;
   elm?.close();
   elm = null;
-  await flush();
-  await t?.disconnect().catch(() => {});
   wakeLock?.release().catch(() => {});
   wakeLock = null;
   state.alerts = [];
-  set({ conn: 'off', message: '', busy: '', error, rate: 0, silent: false });
+  set({ conn: 'off', message: '', busy: '', error, rate: 0, silent: false, v: {} });
+  // zatvaranje mrtve veze može visjeti; novo spajanje ga čeka najviše 3 s
+  if (t) closing = Promise.race([t.disconnect().catch(() => {}), sleep(3000)]);
+  await Promise.all([closing, flush()]);
 }
 
 // Prekid koji nije tražio korisnik: pokušaj ponovno s istim adapterom
@@ -113,24 +129,42 @@ async function lost(s, message) {
   const { handle } = transport ?? {};
   const { kind } = state;
   log('# ' + message);
-  await disconnect(message);
-  if (!handle || kind === 'demo') return;
+  const done = disconnect(message);
+  const after = attempt;
+  await done;
+  if (!handle || kind === 'demo' || attempt !== after) return;
   for (let i = 1; i <= 6; i++) {
     const mine = attempt;
     set({ conn: 'reconnecting', kind, error: '', message: `Veza je pukla, ponovno spajanje (${i}/6)` });
     await sleep(i === 1 ? 1500 : 5000);
     if (attempt !== mine) return;          // korisnik je odustao ili se spojio sam
-    if (await connect(kind, { known: handle })) return;
-    if (attempt !== mine + 2) return;      // connect + disconnect; sve drugo je korisnikova radnja
+    if (await connect(kind, { known: handle }) !== false) return;
   }
   set({ conn: 'off', message: '', error: message });
 }
 
 async function poll(s) {
   let round = 0, empty = 0, silentSince = 0, last = performance.now();
-  const read = {};
+  const read = {}, missed = {};
+  // Podatak na koji auto dvaput zaredom ne odgovori nije više trenutan
+  const seen = (ids, values) => ids.forEach(id => {
+    if (values[id] !== undefined) missed[id] = 0;
+    else if ((missed[id] = (missed[id] ?? 0) + 1) >= 2) delete state.v[id];
+  });
   while (elm === s) {
     try {
+      if (state.silent) {
+        if (!await s.alive()) {
+          if (state.trip.running && Date.now() - silentSince > RESUME) await newTrip();
+          await sleep(1500);
+          continue;
+        }
+        if (elm !== s) return;
+        state.silent = false;
+        state.tickAt = Date.now();
+        empty = 0;
+        emit('conn');
+      }
       const jobs = [...schedule.fast];
       if (round % 2 === 0 && schedule.mid.length) jobs.push(schedule.mid[(round / 2) % schedule.mid.length]);
       if (round % 6 === 1 && schedule.slow.length) jobs.push(schedule.slow[((round - 1) / 6) % schedule.slow.length]);
@@ -139,23 +173,28 @@ async function poll(s) {
         const values = await s.readBatch(pids);
         if (elm !== s) return;
         got += Object.keys(values).length;
+        seen(pids, values);
         apply(values);
+        if (s.timedOut) break;
       }
       if (round % 12 === 5) {
         const volt = parseFloat(await s.voltage());
-        if (!Number.isNaN(volt)) apply({ volt });
+        if (elm !== s) return;
+        seen(['volt'], Number.isNaN(volt) ? {} : { volt });
+        apply({ volt });
       }
-      if (!state.silent) await pollFactory(s, read);
+      if (got) await pollFactory(s, read, seen);
       if (elm !== s) return;
 
       empty = got ? 0 : empty + 1;
-      const silent = empty >= 3;
-      if (silent && !state.silent) { silentSince = Date.now(); state.v = {}; state.alerts = []; await flush(); }
-      if (silent !== state.silent) { state.silent = silent; emit('conn'); }
-      if (silent) {
-        if (state.trip.running && Date.now() - silentSince > RESUME) newTrip();
-        await sleep(1500);
-      } else if (got) tick();
+      if (empty >= 2) {
+        silentSince = Date.now();
+        Object.assign(state, { silent: true, v: {}, alerts: [] });
+        emit('conn');
+        flush();
+        continue;
+      }
+      if (got) tick();
     } catch (e) {
       if (elm === s) lost(s, e.message);
       return;
@@ -169,14 +208,17 @@ async function poll(s) {
 }
 
 // Tvornički podaci: najviše jedan modul po krugu, svaki podatak u svom ritmu
-async function pollFactory(s, read) {
+async function pollFactory(s, read, seen) {
   const now = Date.now();
   const due = (state.factory?.ids ?? []).filter(id => FACTORY[id]?.every && now - (read[id] ?? 0) >= FACTORY[id].every * 1000);
   if (!due.length) return;
   const { req } = FACTORY[due[0]];
   const ids = due.filter(id => FACTORY[id].req === req);
   ids.forEach(id => { read[id] = now; });
-  apply(await s.readFactory(ids));
+  const values = await s.readFactory(ids);
+  if (elm !== s) return;
+  seen(ids, values);
+  apply(values);
 }
 
 function apply(values) {
@@ -200,9 +242,9 @@ function apply(values) {
 
 function tick() {
   const t = Date.now();
-  const d = derive(state.v, settings.factor, state.v[0x63]);
+  const d = derive(state.v, settings.factor, state.refNm);
   apply(d);
-  if (d.l100 === undefined) delete state.v.l100;
+  for (const id of ['lph', 'l100', 'kw']) if (d[id] === undefined) delete state.v[id];
   state.trip.update(t, state.v, d.lph);
   record(t);
   const fresh = alerts.check(t, state.v, settings.limits);
@@ -221,9 +263,9 @@ function record(t) {
   lastRowAt = t;
   // sprema se samo ono što se promijenilo; store.expand vraća pune redove
   const v = {};
-  for (const id of liveSignals()) {
+  for (const id of new Set([...liveSignals().map(String), ...Object.keys(lastRow)])) {
     const now = state.v[id] === undefined ? null : Number(state.v[id].toFixed(signal(id).d + 1));
-    if (now !== (lastRow[id] ?? null)) { v[id] = now; lastRow[id] = now; }
+    if (now !== lastRow[id]) { v[id] = now; lastRow[id] = now; }
   }
   pendingRows.push({ t, v });
   state.trip.rows++;
@@ -231,16 +273,39 @@ function record(t) {
 }
 
 export async function flush() {
-  if (!state.trip.running || !pendingRows.length || state.trip.seconds < 20) return;
-  const rows = pendingRows;
-  pendingRows = [];
-  lastFlush = Date.now();
-  try {
-    await store.saveTrip({ ...state.trip.toJSON(), id: tripId }, rows);
-  } catch (e) {
-    pendingRows = rows.concat(pendingRows);
-    set({ error: 'Vožnja se ne može spremiti u preglednik: ' + (e?.message ?? 'nema prostora') });
+  if (state.trip.running && pendingRows.length && state.trip.seconds >= 20) {
+    unsaved.push({ trip: { ...state.trip.toJSON(), id: tripId }, rows: pendingRows });
+    pendingRows = [];
+    lastFlush = Date.now();
   }
+  // jedno po jedno; što ne uspije, čeka sljedeći pokušaj
+  return writing = writing.then(async () => {
+    while (unsaved.length) {
+      const next = unsaved[0];
+      try { await store.saveTrip(next.trip, next.rows); }
+      catch (e) { storageError('Vožnja se ne može spremiti: ' + (e?.message || 'nema prostora')); return; }
+      unsaved = unsaved.filter(x => x !== next);
+    }
+    storageError('');
+  });
+}
+function storageError(text) {
+  if (state.storageError === text) return;
+  state.storageError = text;
+  emit('alerts');
+}
+
+// Briše i ono što je od te vožnje još u memoriji, inače bi se pri spajanju vratila
+export async function deleteTrip(id) {
+  if (state.trip.start === id) {
+    state.trip = new Trip({ demo: state.demo });
+    tripId = null;
+    pendingRows = [];
+    lastRow = {};
+  }
+  unsaved = unsaved.filter(x => x.trip.id !== id);
+  await writing;
+  await store.deleteTrip(id);
 }
 
 export async function newTrip() {
@@ -282,14 +347,14 @@ export async function refreshStatus() {
     await step('Brojači', async () => {
       const ids = STATIC.filter(p => state.info.pids.includes(p));
       for (let i = 0; i < ids.length; i += s.batch) Object.assign(st.values, await s.readBatch(ids.slice(i, i + s.batch)));
-      if (st.values[0x63]) state.v[0x63] = st.values[0x63];
+      state.refNm = st.values[0x63] || null;
     });
     st.dtcs = await step('Greške', () => s.readDtcs());
     if (st.dtcs) st.freeze = await step('Freeze frame', () => s.freezeFrame());
     st.identity = await step('Identifikacija', () => s.identity());
     await step('Tvornički podaci', () => readFactoryStatus(s, st));
     state.status = st;
-    store.save('status', st);
+    if (!st.demo) store.save('status', st);
     emit('status');
   } finally {
     if (elm === s) set({ busy: '' });
@@ -318,13 +383,13 @@ export async function probeFactory() { state.factory = null; await refreshStatus
 
 export async function clearDtcs() {
   const r = await elm.clearDtcs();
-  if (r.ok) await refreshStatus();
+  if (r.ok || r.partial) await refreshStatus();
   return r;
 }
 
 export function saveModules(list) {
   state.modules = { at: Date.now(), demo: state.kind === 'demo', list };
-  store.save('modules', state.modules);
+  if (!state.modules.demo) store.save('modules', state.modules);
   emit('status');
 }
 
@@ -344,7 +409,7 @@ export async function boot() {
     await store.importLegacy();
     // demo vožnje ne ostaju u povijesti
     for (const t of await store.listTrips()) if (t.demo) await store.deleteTrip(t.id);
-  } catch (e) { state.error = 'Povijest vožnji nije dostupna u ovom pregledniku: ' + (e?.message ?? ''); }
+  } catch (e) { state.storageError = 'Povijest vožnji nije dostupna u ovom pregledniku: ' + (e?.message ?? ''); }
   if (state.status?.demo) state.status = null;
   if (state.modules?.demo) state.modules = null;
 }

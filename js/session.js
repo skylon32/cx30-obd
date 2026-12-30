@@ -5,10 +5,10 @@ import { FACTORY } from './mazda.js';
 import { hex, ascii, readiness, infoTexts, lifetimeFuel, testResults, udsDtcs } from './decode.js';
 
 // Popis dopuštenog: samo čitanje. Brisanje grešaka (04) ide isključivo kroz clearDtcs().
-const READ_ONLY = /^(AT(Z|E0|L0|S1|H1|SP0|DPN|RV|AT[01]|ST[0-9A-F]{2}|SH[0-9A-F]{3}|CRA[0-9A-F]{3}|AR|FCSH[0-9A-F]{3}|FCSD300000|FCSM[01])|0[123679A][0-9A-F]{0,12}|22[0-9A-F]{4}|1902[0-9A-F]{2}|3E00)$/;
+const READ_ONLY = /^(AT(Z|E0|L0|S1|H1|SP0|DPN|RV|AT[01]|ST[0-9A-F]{2}|SH[0-9A-F]{3}|CRA(?:[0-9A-F]{3})?|AR|FCSH[0-9A-F]{3}|FCSD300000|FCSM[01])|0[123679A][0-9A-F]{0,12}|22[0-9A-F]{4}|1902[0-9A-F]{2}|3E00)$/;
 // odgovori koji sadrže broj šasije ne idu u log
 const PRIVATE = /^(0902|22F190)$/;
-const BUS_ERROR = /UNABLE TO CONNECT|CAN ERROR|BUS INIT|BUS ERROR|STOPPED|BUFFER FULL|FB ERROR|DATA ERROR|^\?/m;
+const BUS_ERROR = /UNABLE TO CONNECT|CAN ERROR|BUS INIT|BUS ERROR|STOPPED|BUFFER FULL|FB ERROR|DATA ERROR|RX ERROR|LV RESET|ACT ALERT|^\?/m;
 const NEGATIVE = { 0x22: 'uvjeti nisu ispunjeni (ugasi motor, ostavi kontakt)', 0x31: 'zahtjev nije podržan', 0x11: 'servis nije podržan' };
 
 // motorni ECU (7E8 / 18DAF110) ima prednost
@@ -20,7 +20,11 @@ export class Elm {
   #buf = '';
   #waiting = null;
   #chain = Promise.resolve();
-  #missed = 0;
+  #timedOut = false;     // zadnja naredba nije dobila odgovor na vrijeme
+  #reset = false;        // adapter se sam ponovno pokrenuo i zaboravio postavke
+  #filterOk = false;     // potvrđeno da se filter adrese može maknuti
+  #filterStuck = false;
+  ecus = [];             // moduli koji su odgovorili pri spajanju
   #closed = false;
   #turn = Promise.resolve();
   #clearing = false;
@@ -56,12 +60,16 @@ export class Elm {
 
   // Skup naredbi koji se ne smije ispreplesti s drugima (npr. dok je postavljen header modula)
   exclusive(fn) {
-    const result = this.#turn.then(fn);
+    const result = this.#turn.then(async () => {
+      if (this.#reset && !this.#closed) await this.#setup();
+      return fn();
+    });
     this.#turn = result.catch(() => {});
     return result;
   }
 
   get closed() { return this.#closed; }
+  get timedOut() { return this.#timedOut; }
 
   async #exchange(cmd, timeout) {
     if (this.#closed) throw new Error('Veza je prekinuta');
@@ -88,11 +96,14 @@ export class Elm {
         });
         prompt.catch(() => {});
         if (!await this.#write(' ', this.timeouts.resync) || await prompt === null) this.#lost();
-        if (++this.#missed >= 3) this.#lost();
+        // prompt je stigao: adapter radi, samo auto šuti
+        this.#timedOut = true;
         return null;
       }
-      this.#missed = 0;
+      this.#timedOut = false;
       text = text.trim();
+      // eho ili pozdravna poruka usred rada = adapter je ostao bez napona (npr. pri pokretanju motora)
+      if (cmd !== 'ATZ' && (/ELM327|LV RESET/.test(text) || (!cmd.startsWith('AT') && text.startsWith(cmd)))) this.#reset = true;
       this.log(PRIVATE.test(cmd) ? '  (sadrži VIN, skriveno)' : '  ' + text.replace(/[\r\n]+/g, '\n  '));
       return text;
     } finally {
@@ -118,11 +129,16 @@ export class Elm {
   }
 
   async init() {
-    const version = await this.send('ATZ');
+    // prvi ATZ može samo prekinuti ono što je adapter još radio
+    let version;
+    for (let i = 0; i < 3 && !/ELM/.test(version ?? ''); i++) {
+      if (i) await new Promise(r => setTimeout(r, 500));   // pričekaj da završi ostatak prekinute naredbe
+      version = await this.send('ATZ');
+    }
     if (version === null) throw new Error('Adapter ne odgovara na ATZ');
-    for (const c of ['ATE0', 'ATL0', 'ATS1', 'ATH1', 'ATSP0']) await this.send(c);
-    const first = await this.send('0100', this.timeouts.search);
-    if (!parseFrames(first ?? '').some(f => f.data[0] === 0x41)) {
+    const first = await this.#setup();
+    this.ecus = [...new Set(parseFrames(first ?? '').filter(f => f.data[0] === 0x41).map(f => f.ecu))];
+    if (!this.ecus.length) {
       throw new Error('Auto ne odgovara. Uključi kontakt (START bez kočnice dvaput) i pokušaj ponovno.');
     }
     const pids = new Set();
@@ -139,6 +155,32 @@ export class Elm {
     return { version: version.split(/[\r\n]+/).pop(), protocol, pids: [...pids], batch: this.batch };
   }
 
+  async #setup() {
+    this.#reset = false;
+    for (const c of ['ATE0', 'ATL0', 'ATS1', 'ATH1', 'ATSP0']) await this.send(c);
+    return this.send('0100', this.timeouts.search);
+  }
+
+  // Odgovara li auto; dok je kontakt isključen adapter zna dugo tražiti protokol
+  alive() { return this.exclusive(() => this.#alive()); }
+  async #alive() {
+    return parseFrames(await this.send('0100', this.timeouts.search) ?? '').some(f => f.data[0] === 0x41);
+  }
+
+  // Makni filter i vrati opću adresu. Prvi put provjeri je li filter stvarno maknut,
+  // jer bi inače svi podaci uživo utihnuli.
+  async #release(filter) {
+    if (filter) await this.send('ATAR');
+    await this.send('ATSH7DF');
+    if (!filter || this.#filterOk) return;
+    if (await this.#alive()) { this.#filterOk = true; return; }
+    await this.send('ATCRA');
+    if (await this.#alive()) { this.#filterStuck = true; return; }
+    await this.send('ATZ');
+    await this.#setup();
+    if (await this.#alive()) this.#filterStuck = true;
+  }
+
   // Koliko PID-ova adapter i auto podnose u jednom upitu (CAN: najviše 6)
   async #detectBatch(pids) {
     for (const size of [6, 3]) {
@@ -146,6 +188,7 @@ export class Elm {
       if (probe.length < 2) continue;
       for (let i = 0; i < 2; i++) {
         const got = await this.#batch(probe);
+        if (this.#timedOut) { this.batch = 1; return; }   // dugi upit ga zaustavi: ostani na jednom
         // vrijednost smije nedostajati samo ako formula kaže da nije podržana
         if (Object.keys(got).length >= probe.length - (probe.includes(0xA4) ? 1 : 0)) { this.batch = size; return; }
       }
@@ -197,7 +240,7 @@ export class Elm {
 
   async #readDtcs() {
     const out = {};
-    const seen = new Set();
+    const answered = {};
     for (const [key, mode] of [['stored', 3], ['pending', 7], ['permanent', 0x0A]]) {
       const text = await this.send(hex(mode), this.timeouts.dtc);
       const frames = parseFrames(text ?? '');
@@ -207,11 +250,15 @@ export class Elm {
       if (broken || (key === 'stored' && !good.length)) {
         throw new Error('Čitanje grešaka nije uspjelo: ' + (text ?? 'adapter ne odgovara'));
       }
+      if (good.some(f => decodeDtcs(f.data).length !== f.data[1])) throw new Error('Čitanje grešaka nije uspjelo: odgovor je nepotpun');
       out[key] = good.length ? good.flatMap(f => decodeDtcs(f.data).map(code => ({ ecu: f.ecu, code }))) : null;
-      // moduli koji su odgovorili na prethodne upite, a na ovaj nisu
-      const absent = [...seen].filter(ecu => !good.some(f => f.ecu === ecu));
-      if (good.length && absent.length) (out.missing ??= {})[key] = absent;
-      good.forEach(f => seen.add(f.ecu));
+      answered[key] = good.map(f => f.ecu);
+    }
+    // moduli za koje se zna da postoje, a na pojedini upit nisu odgovorili
+    const all = new Set([...this.ecus, ...Object.values(answered).flat()]);
+    for (const [key, list] of Object.entries(answered)) {
+      const absent = [...all].filter(ecu => !list.includes(ecu));
+      if (list.length && absent.length) (out.missing ??= {})[key] = absent;
     }
     return out;
   }
@@ -242,7 +289,10 @@ export class Elm {
     const frames = parseFrames(text ?? '').filter(f => !(f.data[0] === 0x7F && f.data[2] === 0x78));
     const refused = frames.find(f => f.data[0] === 0x7F);
     if (refused) return { ok: false, message: `Modul ${refused.ecu} odbio brisanje: ${NEGATIVE[refused.data[2]] ?? 'kod ' + hex(refused.data[2])}` };
-    if (frames.some(f => f.data[0] === 0x44)) return { ok: true, message: 'Greške obrisane' };
+    const done = frames.filter(f => f.data[0] === 0x44).map(f => f.ecu);
+    const silent = this.ecus.filter(ecu => !done.includes(ecu));
+    if (done.length && silent.length) return { ok: false, partial: true, message: `Modul ${silent.join(', ')} nije potvrdio brisanje. Provjeri popis grešaka.` };
+    if (done.length) return { ok: true, message: 'Greške obrisane' };
     return { ok: false, message: 'Nema potvrde brisanja: ' + (text ?? 'adapter ne odgovara') };
   }
 
@@ -269,14 +319,22 @@ export class Elm {
     }, '64'));
   }
 
-  // Mode 06: rezultati ugrađenih testova s granicama
+  // Mode 06: rezultati ugrađenih testova s granicama -> {tests, unread}
   testResults(onProgress = () => {}) {
-    return this.exclusive(() => this.#patient(async () => {
-      const read = async mid => parseFrames(await this.send('06' + hex(mid), this.timeouts.dtc) ?? '').filter(f => f.data[0] === 0x46);
+    return this.exclusive(async () => { await this.#mustStand(); return this.#patient(async () => {
+      const unread = [];
+      const read = async mid => {
+        const text = await this.send('06' + hex(mid), this.timeouts.dtc);
+        const frames = parseFrames(text ?? '');
+        const good = frames.filter(f => f.data[0] === 0x46 && f.data[1] === mid && (mid % 0x20 === 0 || (f.data.length - 1) % 9 === 0));
+        if (text === null || frames.incomplete || BUS_ERROR.test(text) || !good.length) unread.push(mid);
+        return good;
+      };
       const mids = new Set();
       for (let base = 0; base <= 0xE0; base += 0x20) {
         if (base && !mids.has(base)) break;
-        for (const f of await read(base)) if (f.data[1] === base) supportedPids(base, f.data.slice(2)).forEach(m => mids.add(m));
+        for (const f of await read(base)) supportedPids(base, f.data.slice(2)).forEach(m => mids.add(m));
+        if (!base && unread.length) throw new Error('Auto nije dao popis testova. Pokušaj ponovno.');
       }
       const list = [...mids].filter(m => m % 0x20);
       const out = [];
@@ -284,8 +342,8 @@ export class Elm {
         onProgress(i / list.length);
         for (const f of await read(mid)) out.push(...testResults(f.data).map(t => ({ ...t, ecu: f.ecu })));
       }
-      return out;
-    }, '32'));
+      return { tests: out, unread };
+    }, '32'); });
   }
 
   // Poznati tvornički podaci jednog modula -> {id: vrijednost}. Kratki odgovori, smije i u vožnji.
@@ -295,6 +353,7 @@ export class Elm {
       if (!this.can11 || !ids.length) return out;
       const req = FACTORY[ids[0]].req;
       const filter = req < 0x7E0;      // odgovore 7E8-7EF adapter prima i bez filtra
+      if (filter && this.#filterStuck) return out;
       try {
         await this.send('ATSH' + hex(req, 3));
         if (filter && !/OK/.test(await this.send('ATCRA' + hex(req + 8, 3)) ?? '')) return out;
@@ -306,10 +365,7 @@ export class Elm {
           if (v !== undefined) out[id] = v;
         }
       } finally {
-        if (!this.#closed) {
-          if (filter) await this.send('ATAR');
-          await this.send('ATSH7DF');
-        }
+        if (!this.#closed) await this.#release(filter);
       }
       return out;
     });
@@ -317,6 +373,7 @@ export class Elm {
 
   async #mustStand() {
     const v = await this.#pid(0x0D, 1);
+    if (v === undefined) throw new Error('Brzina se ne može očitati, pa se ne zna stoji li auto. Pokušaj ponovno.');
     if (v > 0) throw new Error('Ovo se pokreće samo dok auto stoji.');
   }
 
@@ -341,10 +398,11 @@ export class Elm {
   #modules(fn, st) {
     return this.exclusive(async () => {
       if (!this.can11) throw new Error('Čitanje modula radi samo na CAN 11-bitnom protokolu.');
+      if (this.#filterStuck) throw new Error('Ovaj adapter ne zna maknuti filter adrese, pa čitanje modula nije moguće.');
       await this.#mustStand();
       return this.#patient(async () => {
         try { return await fn(); }
-        finally { if (!this.#closed) for (const c of ['ATFCSM0', 'ATAR', 'ATSH7DF']) await this.send(c); }
+        finally { if (!this.#closed) { await this.send('ATFCSM0'); await this.#release(true); } }
       }, st);
     });
   }
@@ -386,7 +444,7 @@ export class Elm {
         if (signal?.aborted) break;
         onProgress(i / dids.length, out);
         const r = await ask('22' + hex(did, 4));
-        if (r.data && !r.broken && r.data[1] * 256 + r.data[2] === did) out[did] = r.data.slice(3).map(b => hex(b)).join(' ');
+        if (r.data && !r.broken && r.data[1] * 256 + r.data[2] === did) out[did] = did === 0xF190 ? 'broj šasije, skriveno' : r.data.slice(3).map(b => hex(b)).join(' ');
       }
       return out;
     }), '19');

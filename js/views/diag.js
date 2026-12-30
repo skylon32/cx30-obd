@@ -41,9 +41,10 @@ function testPart(root) {
   const run = h('button.primary', { onclick: async () => {
     run.disabled = true;
     try {
-      const r = await session().testResults(p => { run.textContent = `Čitam ${Math.round(p * 100)} %`; });
+      const { tests: r, unread } = await session().testResults(p => { run.textContent = `Čitam ${Math.round(p * 100)} %`; });
       const failed = r.filter(t => t.ran && !t.ok).length;
-      out.replaceChildren(h('p', !r.length ? 'Auto ne nudi rezultate testova.' : failed ? `${failed} od ${r.length} testova izvan granica.` : `Svih ${r.length} testova je unutar granica ili još nije izvedeno.`),
+      const gaps = unread.map(m => hex(m)).join(', ');
+      out.replaceChildren(gaps ? h('p.error', `Bez odgovora na oznake: ${gaps}. Za njih se ne zna.`) : '', h('p', !r.length ? 'Auto ne nudi rezultate testova.' : failed ? `${failed} od ${r.length} testova izvan granica.` : `${gaps ? 'Pročitanih' : 'Svih'} ${r.length} testova je unutar granica ili još nije izvedeno.`),
         r.length ? h('div.scroll', h('table', h('thead', h('tr', ['Test', 'Oznaka', 'Vrijednost', 'Najmanje', 'Najviše', ''].map(x => h('th', x)))),
           h('tbody', r.map(t => h('tr', h('td', t.name), h('td', `${hex(t.mid)}/${hex(t.tid)}`), h('td', t.ran ? `${t.value.toLocaleString('hr-HR', { maximumFractionDigits: 4 })} ${t.unit}` : 'nije izveden'),
             h('td', t.min.toLocaleString('hr-HR', { maximumFractionDigits: 4 })), h('td', t.max.toLocaleString('hr-HR', { maximumFractionDigits: 4 })), h('td', mark(!t.ran ? 'none' : t.ok ? 'ok' : 'bad'))))))) : '');
@@ -51,7 +52,8 @@ function testPart(root) {
     run.textContent = 'Pročitaj testove';
     draw();
   } }, 'Pročitaj testove');
-  root.append(h('p.note', 'Auto sam mjeri katalizator, lambda sonde, izostanke paljenja i drugo te rezultat uspoređuje s tvorničkim granicama. Tako se slabljenje dijela vidi prije nego što se upali lampica. Čitanje uživo za to vrijeme stoji.'), h('div.toolbar', run), out);
+  root.append(h('p.note', 'Auto sam mjeri katalizator, lambda sonde, izostanke paljenja i drugo te rezultat uspoređuje s tvorničkim granicama. Tako se slabljenje dijela vidi prije nego što se upali lampica. Radi samo dok auto stoji.'), h('div.toolbar', run), out);
+  on('source', () => out.replaceChildren());
   const draw = () => { if (run.textContent === 'Pročitaj testove') run.disabled = !online() || !!state.busy; };
   on('conn', draw);
   return draw;
@@ -103,6 +105,7 @@ function rawPart(root) {
   const module = h('select', { ariaLabel: 'Modul' }), from = h('input', { value: 'D900', maxLength: 4, size: 6, id: 'raw-from', autocapitalize: 'characters' }), to = h('input', { value: 'D9FF', maxLength: 4, size: 6, id: 'raw-to', autocapitalize: 'characters' });
   const info = h('p.note', { role: 'status' }), out = h('div');
   let stop = null, before = null, now = null, range = '';
+  on('source', () => { before = now = null; range = info.textContent = ''; out.replaceChildren(); });
   const run = h('button.primary', { onclick: start }, 'Pročitaj raspon');
   const save = h('button', { onclick: () => copy(`Modul ${range}\n` + Object.entries(now).map(([d, v]) => `${hex(+d, 4)}: ${v}`).join('\n')) }, 'Kopiraj rezultat');
   root.append(h('p.note', 'Za traženje podataka koji nisu javno opisani: pročitaj raspon, promijeni nešto u autu (npr. zaključavanje ili svjetla) i pročitaj ga ponovno. Promijenjeni redovi se istaknu. Ovo samo čita; ništa se ne upisuje. Radi samo dok auto stoji.'),

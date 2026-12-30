@@ -44,16 +44,16 @@ let stale = false;
 function header() {
   const { conn, silent } = state;
   dot.dataset.state = conn === 'on' ? silent ? 'warn' : 'on' : conn === 'off' ? 'off' : 'warn';
-  put(label, conn === 'on' ? silent ? 'Auto ne odgovara. Provjeri kontakt.' : stale ? 'Dijagnostika čita, prikaz uživo stoji' : state.kind === 'demo' ? 'Demo, izmišljeni podaci' : 'Spojeno' : conn === 'off' ? 'Nije spojeno' : state.message);
+  put(label, conn === 'on' ? silent ? 'Auto ne odgovara. Provjeri kontakt.' : stale ? 'Prikaz uživo stoji dok se čita ostalo' : state.kind === 'demo' ? 'Demo, izmišljeni podaci' : 'Spojeno' : conn === 'off' ? 'Nije spojeno' : state.message);
   off.hidden = conn === 'off';
   put(off, conn === 'on' ? 'Odspoji' : 'Odustani');
   join.hidden = conn !== 'off' || current === 'drive';
   rate.hidden = conn !== 'on' || silent || stale;
 }
 function alerts() {
-  banner.hidden = !state.alerts.length;
+  banner.hidden = !state.alerts.length && !state.storageError;
   banner.dataset.level = state.alerts.some(a => a.level === 'bad') ? 'bad' : 'warn';
-  banner.replaceChildren(...state.alerts.map(a => h('p', h('strong', a.label), ` ${withUnit(a.sig, state.v[a.sig] ?? a.value)}`)));
+  banner.replaceChildren(...[...state.alerts.map(a => h('p', h('strong', a.label), ` ${withUnit(a.sig, state.v[a.sig] ?? a.value)}`)), state.storageError && h('p', state.storageError)].filter(Boolean));
 }
 
 for (const v of views) {
@@ -80,6 +80,7 @@ setInterval(() => {
 addEventListener('hashchange', () => { go(location.hash.slice(1)); header(); });
 go(location.hash.slice(1) || 'drive');
 header();
+alerts();
 
 if ('serviceWorker' in navigator) {
   const first = !navigator.serviceWorker.controller;

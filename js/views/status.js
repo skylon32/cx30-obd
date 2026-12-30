@@ -24,13 +24,16 @@ export function collect(st, v, live) {
   const m = st?.monitors, d = st?.dtcs;
 
   const motor = [];
-  if (m) motor.push(row('Lampica motora', m.mil ? 'upaljena' : 'ugašena', m.mil ? 'bad' : 'ok'));
+  if (st) motor.push(m ? row('Lampica motora', m.mil ? 'upaljena' : 'ugašena', m.mil ? 'bad' : 'ok') : row('Lampica motora', 'nije pročitano', 'none'));
   if (d) {
     const names = list => list.map(x => x.code).join(', ');
-    motor.push(row('Pohranjene greške', d.stored.length ? names(d.stored) : 'nema', d.stored.length ? 'bad' : 'ok', d.stored.map(x => dtcText(x.code)).join('; ')));
-    motor.push(row('Greške na čekanju', d.pending ? names(d.pending) || 'nema' : 'modul nije odgovorio', d.pending ? d.pending.length ? 'warn' : 'ok' : 'none'));
-    const missing = d.missing?.permanent?.map(e => e).join(', ');
-    motor.push(row('Trajne greške', d.permanent ? names(d.permanent) || 'nema' : 'modul nije odgovorio', d.permanent ? d.permanent.length ? 'warn' : missing ? 'none' : 'ok' : 'none', missing && `Modul ${missing} nije odgovorio`));
+    for (const [key, label, level] of [['stored', 'Pohranjene greške', 'bad'], ['pending', 'Greške na čekanju', 'warn'], ['permanent', 'Trajne greške', 'warn']]) {
+      const list = d[key], missing = d.missing?.[key]?.map(ecu => `${MODULE_NAMES[parseInt(ecu, 16) - 8] ?? 'Modul'} (${ecu}) nije odgovorio`).join(', ');
+      const note = [list?.map(x => dtcText(x.code)).join('; '), missing].filter(Boolean).join('. ');
+      motor.push(!list ? row(label, 'modul nije odgovorio', 'none')
+        : list.length ? row(label, names(list), level, note)
+          : row(label, missing ? 'nije pročitano do kraja' : 'nema', missing ? 'none' : 'ok', note));
+    }
   } else if (st) motor.push(row('Greške', 'čitanje nije uspjelo', 'none', st.errors?.['Greške']));
   if (live) {
     motor.push(row('Rad motora', v[0x0C] === undefined ? '–' : v[0x0C] === 0 ? 'ugašen' : v[0x0D] > 0 ? 'vožnja' : 'prazni hod'));
@@ -77,7 +80,8 @@ export function collect(st, v, live) {
   if (state.modules?.list?.length) {
     groups.push([`Moduli, pretraga ${stamp(state.modules.at)}`, state.modules.list.map(x => {
       const act = x.dtcs?.filter(y => y.active || y.confirmed) ?? [];
-      return row(MODULE_NAMES[x.req] ?? 'Modul ' + x.req.toString(16).toUpperCase(), x.dtcs ? act.length ? act.map(y => y.code).join(', ') : 'nema grešaka' : 'greške nisu dostupne', x.dtcs ? act.length ? 'warn' : 'ok' : 'none');
+      const waiting = x.dtcs?.filter(y => y.pending && !act.includes(y)) ?? [];
+      return row(MODULE_NAMES[x.req] ?? 'Modul ' + x.req.toString(16).toUpperCase(), x.dtcs ? act.length ? act.map(y => y.code).join(', ') : waiting.length ? 'na čekanju: ' + waiting.map(y => y.code).join(', ') : 'nema grešaka' : 'greške nisu dostupne', x.dtcs ? act.length || waiting.length ? 'warn' : 'ok' : 'none');
     })]);
   }
   return groups;
@@ -98,10 +102,12 @@ export default {
       const groups = collect(st, state.v, live);
       const levels = groups.flatMap(([, r]) => r.map(x => x.level));
       const bad = levels.filter(x => x === 'bad').length, warn = levels.filter(x => x === 'warn').length;
-      const parts = [bad && `${bad} ${bad === 1 ? 'problem' : bad < 5 ? 'problema' : 'problema'}`, warn && `${warn} za provjeru`].filter(Boolean);
-      verdict.textContent = !groups.length ? 'Još nema očitanja' : parts.length ? parts.join(', ') : 'Sve provjereno je u redu';
-      verdict.className = bad ? 'bad' : warn ? 'warn' : '';
-      info.textContent = state.busy ? `Čitam: ${state.busy.toLowerCase()}…` : st ? `Statusi očitani ${stamp(st.at)}${live ? ', temperature i napon uživo' : ', bez veze s autom'}` : 'Statusi se čitaju čim se spojiš na auto.';
+      // bez lampice i grešaka motora ne može se reći da je sve u redu
+      const partial = !st?.monitors || !st.dtcs?.pending || !!st.dtcs.missing?.stored || !!st.dtcs.missing?.pending;
+      const parts = [bad && `${bad} ${bad === 1 ? 'problem' : bad < 5 ? 'problema' : 'problema'}`, warn && `${warn} za provjeru`, partial && (st ? 'nije sve pročitano' : 'greške još nisu pročitane')].filter(Boolean);
+      verdict.textContent = !groups.length ? 'Još nema očitanja' : parts.length ? parts.join(', ').replace(/^./, c => c.toUpperCase()) : 'Sve provjereno je u redu';
+      verdict.className = bad ? 'bad' : warn || (partial && st) ? 'warn' : '';
+      info.textContent = state.busy ? `Čitam: ${state.busy.toLowerCase()}…` : st ? `${st.demo ? 'Demo, izmišljeni podaci. ' : ''}Statusi očitani ${stamp(st.at)}${live ? ', temperature i napon uživo' : ', bez veze s autom'}` : 'Statusi se čitaju čim se spojiš na auto.';
       refresh.disabled = !live || !!state.busy;
       grid.replaceChildren(...groups.map(([title, rows]) => h('section', h('h3', title), h('dl.rows', rows.map(r =>
         h('div', h('dt', r.label, r.note && h('small', r.note)), h('dd', r.value), r.level ? mark(r.level) : h('span.mark')))))));
