@@ -1,7 +1,7 @@
 // ELM327 sesija: red naredbi (jedna po jedna, do prompta ">") i OBD-II servisi.
 import { parseFrames, supportedPids, decodeDtcs, dtcName, splitBatch } from './elm.js';
 import { PIDS } from './pids.js';
-import { FACTORY } from './mazda.js';
+import { FACTORY, MODULE_NAMES } from './mazda.js';
 import { hex, ascii, readiness, infoTexts, lifetimeFuel, testResults, udsDtcs } from './decode.js';
 
 // Popis dopuštenog: samo čitanje. Brisanje grešaka (04) ide isključivo kroz clearDtcs().
@@ -422,7 +422,15 @@ export class Elm {
         const r = await this.#module(req, ask => ask('3E00'));
         if (r.data || r.refused !== null) found.push(req);
       }
-      return found;
+      // motor i hibridni modul ne odgovaraju na TesterPresent: poznate adrese pitaj i za softver, uz dulje čekanje
+      await this.send('ATST32');
+      for (const req of Object.keys(MODULE_NAMES).map(Number)) {
+        if (signal?.aborted) break;
+        if (found.includes(req)) continue;
+        const r = await this.#module(req, ask => ask('22F188'));
+        if (r.data || r.refused !== null) found.push(req);
+      }
+      return found.sort((a, b) => a - b);
     }, '19');
   }
 

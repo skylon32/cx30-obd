@@ -85,7 +85,7 @@ export function collect(st, v, live) {
     groups.push([`Moduli, pretraga ${stamp(state.modules.at)}`, state.modules.list.map(x => {
       const act = x.dtcs?.filter(y => y.active || y.confirmed) ?? [];
       const waiting = x.dtcs?.filter(y => y.pending && !act.includes(y)) ?? [];
-      return row(MODULE_NAMES[x.req] ?? 'Modul ' + x.req.toString(16).toUpperCase(), x.dtcs ? act.length ? act.map(y => y.code).join(', ') : waiting.length ? 'na čekanju: ' + waiting.map(y => y.code).join(', ') : 'nema grešaka' : 'greške nisu dostupne', x.dtcs ? act.length || waiting.length ? 'warn' : 'ok' : 'none');
+      return row(`${MODULE_NAMES[x.req] ?? 'Nepoznat modul'}, ${x.req.toString(16).toUpperCase()}`, x.dtcs ? act.length ? act.map(y => y.code).join(', ') : waiting.length ? 'na čekanju: ' + waiting.map(y => y.code).join(', ') : 'nema grešaka' : 'greške nisu dostupne', x.dtcs ? act.length || waiting.length ? 'warn' : 'ok' : 'none');
     })]);
   }
   return groups;

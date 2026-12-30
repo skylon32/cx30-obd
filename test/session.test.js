@@ -218,6 +218,16 @@ test('moduli: pronalazak, greške i povratak na zadani header', async () => {
   assert.equal(t.target, 0x7DF);
 });
 
+test('modul koji ne odgovara na TesterPresent nađe se čitanjem softvera', async () => {
+  const t = new DemoTransport({ delay: 0 });
+  const elm = new Elm(t);
+  await elm.init();
+  const write = t.write.bind(t);
+  t.write = s => { if (s.startsWith('3E00') && [0x723, 0x7E0].includes(t.target)) { t.onData('NO DATA\r\r>'); return Promise.resolve(); } return write(s); };
+  assert.deepEqual(await elm.scanModules(), [0x720, 0x723, 0x726, 0x760, 0x7E0, 0x7E1]);
+  assert.equal(t.target, 0x7DF);
+});
+
 test('moduli se ne pretražuju u vožnji', async () => {
   const elm = new Elm(fake({ '010D': '7E8 03 41 0D 32' }));
   elm.can11 = true;

@@ -59,8 +59,8 @@ test('CSV: točka-zarez u nazivu senzora ne pomiče stupce', () => {
 });
 
 test('izvoz modula: nazivi, greške i neodgovoreni upiti', () => {
-  const text = modulesText({ at: 0, list: [{ req: 0x754, ids: { Softver: 'ABC-1' }, dtcs: [{ code: 'U0100', sub: '00', confirmed: true }] }, { req: 0x726, ids: {}, dtcs: null }] }, { ids: ['x7e01310'] });
-  assert.match(text, /754 Nepoznat modul\n- Softver: ABC-1\n- Greške: U0100-00 \(potvrđena\)/);
+  const text = modulesText({ at: 0, list: [{ req: 0x7C1, ids: { Softver: 'ABC-1' }, dtcs: [{ code: 'U0100', sub: '00', confirmed: true }] }, { req: 0x726, ids: {}, dtcs: null }] }, { ids: ['x7e01310'] });
+  assert.match(text, /7C1 Nepoznat modul\n- Softver: ABC-1\n- Greške: U0100-00 \(potvrđena\)/);
   assert.match(text, /726 Karoserija \(BCM\)\n- Greške: modul ne daje popis/);
   assert.match(text, /koji odgovaraju\n7E0\/1310 Motorno ulje\n\nMazdini podaci bez odgovora/);
 });

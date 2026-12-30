@@ -56,4 +56,8 @@ export const FACTORY = Object.fromEntries(list.map(x => [`x${x.req.toString(16)}
 export const MODULE_NAMES = {
   0x7E0: 'Motor (PCM)', 0x7E1: 'Mjenjač (TCM)', 0x720: 'Instrument ploča', 0x726: 'Karoserija (BCM)', 0x723: 'Mild hybrid / baterija',
   0x760: 'Kočnice (ABS/DSC)', 0x730: 'Servo upravljač (EPS)', 0x737: 'Zračni jastuci', 0x761: 'Pogon na sva četiri (AWD)',
+  // prema brojevima dijelova pročitanima na CX-30 iz 2021. i javnim katalozima dijelova
+  0x706: 'Prednja kamera (FSC)', 0x707: 'Karoserija (BCM)', 0x721: 'Upravljanje svjetlima', 0x733: 'Klima', 0x735: 'Upravljanje svjetlima',
+  0x740: 'Električno napajanje, lijevo', 0x741: 'Električno napajanje, desno', 0x750: 'Karoserija (BCM)', 0x754: 'Podatkovna veza (DCM)',
+  0x775: 'Električna vrata prtljažnika', 0x784: 'Mazda Connect', 0x7B7: 'Električno napajanje, straga', 0x7C2: 'Bežični ključ (LF)', 0x7C7: 'Upravljačka ploča klime',
 };

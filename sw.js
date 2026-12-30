@@ -1,6 +1,6 @@
 // Rad bez interneta. Cijela verzija se preuzme odjednom, pa se datoteke nikad ne miješaju.
 // VERSION i FILES upisuje tools/build-sw.mjs
-const VERSION = 'cx30-5276bf9372d9';
+const VERSION = 'cx30-d8eaeb77e711';
 const FILES = {
   "index.html": "342da176999b",
   "styles.css": "23c47825134c",
@@ -12,14 +12,14 @@ const FILES = {
   "js/custom.js": "ce4e66bb08c7",
   "js/decode.js": "792912b5b392",
   "js/demo.js": "bf8e153dc5a6",
-  "js/dtc-hr.js": "970cee7e247b",
+  "js/dtc-hr.js": "d5c1472ae2ea",
   "js/elm.js": "9944581c50ed",
   "js/fuel.js": "60bc16fc71af",
   "js/live.js": "e6dbd928e3b4",
-  "js/mazda.js": "36b2e380821d",
+  "js/mazda.js": "7e8d5dda9831",
   "js/pids.js": "b2feb5a8887e",
   "js/report.js": "84c3d1d9841d",
-  "js/session.js": "efe68dbffd95",
+  "js/session.js": "6641c9df03d0",
   "js/store.js": "fd00b44da2dd",
   "js/transports.js": "c28a5397ba55",
   "js/ui.js": "63e315143b63",
@@ -29,7 +29,7 @@ const FILES = {
   "js/views/drive.js": "75e6fce0e2f8",
   "js/views/hud.js": "f269c42bd2ec",
   "js/views/settings.js": "ec2698bb8ff1",
-  "js/views/status.js": "9839eb94eeb1",
+  "js/views/status.js": "62faa314f013",
   "js/views/trips.js": "d3e67997491f",
   "fonts/barlow-semi-condensed-latin-400-normal.woff2": "9730f4df8810",
   "fonts/barlow-semi-condensed-latin-500-normal.woff2": "8f2a870811f1",

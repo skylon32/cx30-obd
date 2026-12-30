@@ -1,5 +1,6 @@
 // Hrvatski opisi generičkih OBD-II kodova grešaka (SAE J2012) za benzinski Mazda CX-30.
 export const DTC = {
+  'C0077': 'Nizak tlak u gumi (TPMS)',
   'P0001': 'Regulator količine goriva – prekid upravljačkog kruga',
   'P0002': 'Regulator količine goriva – raspon ili rad upravljačkog kruga',
   'P0003': 'Regulator količine goriva – preniski signal upravljačkog kruga',
