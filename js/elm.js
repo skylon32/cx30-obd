@@ -79,7 +79,8 @@ export function csv(cols, rows) {
   const p = (n, w = 2) => String(n).padStart(w, '0');
   const time = d => `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} `
     + `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
-  const head = ['Vrijeme', ...cols.map(c => `${c.label} [${c.unit}]`)];
+  const cell = x => /[;"\r\n]/.test(x) ? `"${x.replaceAll('"', '""')}"` : x;
+  const head = ['Vrijeme', ...cols.map(c => cell(`${c.label} [${c.unit}]`))];
   const body = rows.map(r => [time(r.t),
     ...cols.map(c => r.v[c.id] === undefined ? '' : String(r.v[c.id]).replace('.', ','))]);
   return '\ufeff' + [head, ...body].map(x => x.join(';')).join('\r\n') + '\r\n';

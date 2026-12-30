@@ -9,7 +9,7 @@ const signed = (a, b) => (word(a, b) + 0x8000) % 0x10000 - 0x8000;
 
 export const GROUPS = {
   motor: 'Motor', smjesa: 'Gorivo i smjesa', temp: 'Temperature',
-  voznja: 'Vožnja', struja: 'Elektrika', gume: 'Gume', servis: 'Servis', emisije: 'Emisije i brojači',
+  voznja: 'Vožnja', struja: 'Elektrika', gume: 'Gume', klima: 'Klima i hlađenje', servis: 'Servis', emisije: 'Emisije i brojači', vlastiti: 'Vlastiti senzori',
 };
 
 const FUEL_SYSTEM = { 0: 'motor ugašen', 1: 'otvorena petlja (hladan)', 2: 'zatvorena petlja', 4: 'otvorena petlja (opterećenje / prekid goriva)', 8: 'otvorena petlja (kvar)', 16: 'zatvorena petlja, kvar senzora' };

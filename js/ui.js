@@ -23,6 +23,7 @@ const ICONS = {
   data: '<path d="M3 17l5-6 4 3 4-7 5 5"/><path d="M3 21h18"/>',
   trips: '<path d="M6 20c0-7 12-6 12-12"/><circle cx="6" cy="20" r="1.6"/><circle cx="18" cy="6" r="2.4"/>',
   diag: '<path d="M7 9h8l2 2h2v5h-2l-2 2H9l-2-2H5v-5h2z"/><path d="M11 9V6M8.5 6h5"/>',
+  full: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2"/>',
 };
 export function icon(name) {
@@ -34,9 +35,9 @@ export function icon(name) {
 const MARKS = { ok: ['✓', 'U redu'], warn: ['!', 'Provjeri'], bad: ['✕', 'Problem'], none: ['–', 'Nema podatka'] };
 export const mark = level => h('span.mark.' + level, { title: MARKS[level][1], role: 'img', ariaLabel: MARKS[level][1] }, MARKS[level][0]);
 
-export function ask(text, action, danger) {
+export function ask(text, action, danger, extra) {
   return new Promise(resolve => {
-    const d = h('dialog.ask', h('p', text), h('div.actions',
+    const d = h('dialog.ask', h('p', text), extra, h('div.actions',
       h('button', { onclick: () => d.close('') }, 'Odustani'),
       h('button.' + (danger ? 'danger' : 'primary'), { onclick: () => d.close('ok') }, action)));
     d.addEventListener('close', () => { d.remove(); resolve(d.returnValue === 'ok'); });

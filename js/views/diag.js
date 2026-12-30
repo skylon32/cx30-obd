@@ -1,12 +1,15 @@
 // Dijagnostika: greške, testovi, moduli i istraživanje sirovih podataka.
 import { h, num, ask, toast, mark, copy, stamp } from '../ui.js';
-import { state, on, session, refreshStatus, clearDtcs, saveModules, probeFactory } from '../live.js';
+import { state, on, session, refreshStatus, clearDtcs, saveModules, probeFactory, dropCustom } from '../live.js';
 import { PIDS, withUnit } from '../pids.js';
 import { FACTORY, MODULE_NAMES } from '../mazda.js';
 import { dtcText } from '../dtc-hr.js';
 import { hex } from '../decode.js';
+import { compile, customs, addCustom } from '../custom.js';
+import { checksPart } from './checks.js';
 
 const moduleName = req => MODULE_NAMES[req] ?? 'Nepoznat modul';
+const lookup = code => h('a', { href: `https://www.google.com/search?q=${encodeURIComponent('Mazda CX-30 ' + code)}`, target: '_blank', rel: 'noreferrer' }, 'Potraži na webu');
 const online = () => state.conn === 'on' && !state.silent;
 
 function dtcPart(root) {
@@ -26,7 +29,7 @@ function dtcPart(root) {
     if (!d) { out.replaceChildren(h('p.error', st.errors?.['Greške'] ?? 'Čitanje grešaka nije uspjelo')); return; }
     const section = (key, title) => h('section', h('h3', title),
       !d[key] ? h('p', 'Nijedan modul nije odgovorio na ovaj upit.')
-        : d[key].length ? h('ul.codes', d[key].map(x => h('li', h('strong', x.code), h('span', dtcText(x.code)), h('small', moduleName(parseInt(x.ecu, 16) - 8))))) : h('p', 'Nema grešaka.'),
+        : d[key].length ? h('ul.codes', d[key].map(x => h('li', h('strong', x.code), h('span', dtcText(x.code)), h('small', moduleName(parseInt(x.ecu, 16) - 8), ' · ', lookup(x.code))))) : h('p', 'Nema grešaka.'),
       (d.missing?.[key] ?? []).map(ecu => h('p.note', `${moduleName(parseInt(ecu, 16) - 8)} (${ecu}) nije odgovorio, za njega se ne zna.`)));
     out.replaceChildren(h('p.note', `Očitano ${stamp(st.at)}. Ovdje su greške motora i mjenjača; ostali moduli su pod „Moduli”.`),
       h('div.columns', section('stored', 'Pohranjene'), section('pending', 'Na čekanju'), section('permanent', 'Trajne'),
@@ -94,8 +97,8 @@ function modulePart(root) {
     const f = state.factory;
     out.replaceChildren(m ? h('div', h('p.note', `Zadnja pretraga ${stamp(m.at)}`), h('div.columns', m.list.map(x => h('section', h('h3', `${moduleName(x.req)}, ${hex(x.req, 3)}`),
       h('dl.rows', Object.entries(x.ids).map(([k, v]) => h('div', h('dt', k), h('dd.code', v)))),
-      !x.dtcs ? h('p.note', 'Modul ne daje popis grešaka na ovaj upit.') : x.dtcs.length ? h('ul.codes', x.dtcs.map(d => h('li', h('strong', `${d.code}-${d.sub}`), h('span', dtcText(d.code)), h('small', d.active ? 'aktivna' : d.confirmed ? 'potvrđena, trenutno nije aktivna' : 'na čekanju')))) : h('p', 'Nema grešaka.'))))) : '',
-    f ? h('section', h('h3', 'Mazdini podaci'), h('p', f.ids.length ? `Auto odgovara na ${f.ids.length} od ${Object.keys(FACTORY).length} poznatih upita: ${f.ids.map(id => FACTORY[id]?.label).filter(Boolean).join('; ')}.` : 'Auto nije odgovorio ni na jedan poznati Mazdin upit.')) : '');
+      !x.dtcs ? h('p.note', 'Modul ne daje popis grešaka na ovaj upit.') : x.dtcs.length ? h('ul.codes', x.dtcs.map(d => h('li', h('strong', `${d.code}-${d.sub}`), h('span', dtcText(d.code)), h('small', d.active ? 'aktivna' : d.confirmed ? 'potvrđena, trenutno nije aktivna' : 'na čekanju', ' · ', lookup(d.code))))) : h('p', 'Nema grešaka.'))))) : '',
+    f ? h('section', h('h3', 'Mazdini podaci'), h('p', f.ids.length ? `Auto odgovara na ${f.ids.length} od ${Object.values(FACTORY).filter(x => !x.custom).length} poznatih upita: ${f.ids.map(id => FACTORY[id]?.label).filter(Boolean).join('; ')}.` : 'Auto nije odgovorio ni na jedan poznati Mazdin upit.')) : '');
   };
   on('conn', draw); on('status', draw);
   return draw;
@@ -110,6 +113,36 @@ function rawPart(root) {
   const save = h('button', { onclick: () => copy(`Modul ${range}\n` + Object.entries(now).map(([d, v]) => `${hex(+d, 4)}: ${v}`).join('\n')) }, 'Kopiraj rezultat');
   root.append(h('p.note', 'Za traženje podataka koji nisu javno opisani: pročitaj raspon, promijeni nešto u autu (npr. zaključavanje ili svjetla) i pročitaj ga ponovno. Promijenjeni redovi se istaknu. Ovo samo čita; ništa se ne upisuje. Radi samo dok auto stoji.'),
     h('div.toolbar', module, h('label', { htmlFor: 'raw-from' }, 'od ', from), h('label', { htmlFor: 'raw-to' }, 'do ', to), run, save), info, out);
+  /* vlastiti senzori */
+  const field = (label, input) => h('label.field', h('span', label), input);
+  const name = h('input.wide', { maxLength: 40 }), unit = h('input', { maxLength: 8, size: 6 }), did = h('input', { maxLength: 4, size: 6, placeholder: '1310' }), formula = h('input.wide', { placeholder: '(A*256+B)/100-40', autocapitalize: 'characters' });
+  const result = h('p.note', { role: 'status' }), mine = h('ul.codes');
+  const values = () => {
+    if (!/^[0-9a-f]{4}$/i.test(did.value.trim())) throw new Error('Oznaka ima četiri heksadecimalna znaka, npr. 1310.');
+    return { label: name.value, unit: unit.value, req: parseInt(module.value, 16), did: parseInt(did.value, 16), formula: formula.value };
+  };
+  const attempt = h('button', { onclick: async () => {
+    try {
+      const x = values(), { n, f } = compile(x.formula);
+      result.textContent = 'Čitam…';
+      const raw = (await session().readDids(x.req, [x.did]))[x.did];
+      const bytes = raw?.split(' ').map(b => parseInt(b, 16)) ?? [];
+      result.textContent = !raw ? 'Modul nije odgovorio na tu oznaku.' : bytes.length < n ? `Odgovor ima ${bytes.length} B, a formula traži ${n}.` : `Bajtovi ${raw} daju ${f(bytes)?.toLocaleString('hr-HR', { maximumFractionDigits: 3 }) ?? 'neispravan rezultat'} ${x.unit}`;
+    } catch (e) { result.textContent = e.message; }
+  } }, 'Isprobaj');
+  const add = h('button.primary', { onclick: () => {
+    try { addCustom(values()); } catch (e) { result.textContent = e.message; return; }
+    name.value = unit.value = did.value = formula.value = '';
+    result.textContent = 'Dodano. Senzor je u Podacima, a možeš ga staviti i na pločicu u Vožnji.';
+    listMine();
+  } }, 'Dodaj senzor');
+  const listMine = () => mine.replaceChildren(...customs().map(c => h('li', h('strong', hex(c.did, 4)), h('span', `${c.label}, ${c.formula} ${c.unit}`),
+    h('small', moduleName(c.req), ' ', h('button.quiet', { onclick: () => { dropCustom(c.id); listMine(); } }, 'Ukloni')))));
+  const own = h('section.own', h('h3', 'Vlastiti senzor'), h('p.note', 'Kad otkriješ što neka oznaka znači, dodaj je kao senzor za modul odabran gore. U formuli su A, B, C… bajtovi odgovora, a S16(…) i S8(…) čitaju broj s predznakom. Dodir na red u rezultatima upisuje oznaku.'),
+    field('Naziv', name), field('Jedinica', unit), field('Oznaka (DID)', did), field('Formula', formula), h('div.toolbar', attempt, add), result, mine);
+  listMine();
+  root.append(own);
+
   async function start() {
     if (stop) { stop.abort(); return; }
     const a = parseInt(from.value, 16), b = parseInt(to.value, 16);
@@ -128,7 +161,7 @@ function rawPart(root) {
       const changed = before ? ids.filter(d => before[d] !== undefined && before[d] !== r[d]) : [];
       info.textContent = `${ids.length} odgovora${before ? `, promijenjeno ${changed.length}` : ''}`;
       out.replaceChildren(h('div.scroll', h('table', h('thead', h('tr', h('th', 'Oznaka'), h('th', 'Vrijednost (hex)'), before && h('th', 'Prije'))),
-        h('tbody', [...changed, ...ids.filter(d => !changed.includes(d))].map(d => h(changed.includes(d) ? 'tr.changed' : 'tr', h('td.code', hex(+d, 4)), h('td.code', r[d]), before && h('td.code', changed.includes(d) ? before[d] : '')))))));
+        h('tbody', [...changed, ...ids.filter(d => !changed.includes(d))].map(d => h(changed.includes(d) ? 'tr.changed' : 'tr', { onclick: () => { did.value = hex(+d, 4); did.scrollIntoView({ block: 'center' }); } }, h('td.code', hex(+d, 4)), h('td.code', r[d]), before && h('td.code', changed.includes(d) ? before[d] : '')))))));
     } catch (e) { info.textContent = e.message; }
     stop = null;
     run.textContent = 'Pročitaj raspon';
@@ -137,6 +170,7 @@ function rawPart(root) {
   const draw = () => {
     run.disabled = !stop && (!online() || !!state.busy);
     save.disabled = !now;
+    attempt.disabled = !!stop || !online() || !!state.busy;
     const reqs = [...new Set([...(state.modules?.list ?? []).map(x => x.req), ...Object.keys(MODULE_NAMES).map(Number)])].sort((a, b) => a - b);
     if (module.options.length !== reqs.length) {
       const old = module.value || '726';
@@ -151,7 +185,7 @@ function rawPart(root) {
 export default {
   id: 'diag', title: 'Dijagnostika', icon: 'diag',
   mount(root) {
-    const parts = [['Greške', dtcPart], ['Testovi', testPart], ['Moduli', modulePart], ['Istraživanje', rawPart]].map(([title, build], i) => {
+    const parts = [['Greške', dtcPart], ['Testovi', testPart], ['Provjere', checksPart], ['Moduli', modulePart], ['Istraživanje', rawPart]].map(([title, build], i) => {
       const box = h('div.part', { hidden: i > 0 });
       return { title, box, draw: build(box) };
     });

@@ -1,11 +1,33 @@
 // Vozački prikaz: okretaji, brzina, potrošnja i način rada motora.
-import { h, put, num, duration } from '../ui.js';
-import { state, settings, on, connect, disconnect } from '../live.js';
-import { format } from '../pids.js';
+import { h, put, num, duration, ask, toast } from '../ui.js';
+import { state, settings, saveSettings, on, connect, disconnect, liveSignals } from '../live.js';
+import { GROUPS, signal, withUnit } from '../pids.js';
+import { gearText } from './hud.js';
 import { LEAN } from '../fuel.js';
 
 const RPM_MAX = 7000, L100_MAX = 20, MIX = [0.8, 2.2];
 const at = (v, lo, hi) => Math.min(100, Math.max(0, (v - lo) / (hi - lo) * 100));
+
+// Pločice koje nisu jedan parametar; ostale prikazuju bilo koji podatak uživo
+const u = (x, d, unit) => x === undefined ? undefined : `${num(x, d)} ${unit}`;
+const SPECIAL = {
+  km: { label: 'Udaljenost', text: (v, t) => u(t.km, 1, 'km') },
+  time: { label: 'Trajanje', text: (v, t) => duration(t.seconds) },
+  avg: { label: 'Prosjek', text: (v, t, avg) => u(avg, 1, 'L/100') },
+  used: { label: 'Potrošeno', text: (v, t) => u(t.liters, 2, 'L') },
+  lean: { label: 'Siromašan rad', text: (v, t) => t.moving > 60 ? u(t.lean / t.moving * 100, 0, '%') : undefined },
+  coolant: { label: 'Rashladna', text: v => u(v[0x05], 0, '°C'), alerts: ['coolant'] },
+  oil: { label: 'Ulje motora', text: v => u(v.x7e01310 ?? v[0x5C], 0, '°C'), alerts: ['oil'] },
+  atf: { label: 'Ulje mjenjača', text: v => u(v.x7e11e1c, 0, '°C') },
+  volt12: { label: 'Napon', text: v => u(v[0x42] ?? v.volt, 1, 'V'), alerts: ['voltlow', 'volthigh'] },
+  fuel: { label: 'Gorivo', alerts: ['fuel'], text(v, t, avg) {
+    const level = v[0x2F];
+    if (level === undefined || !avg) return u(level, 0, '%');
+    return `${num(level)} %, ${num(Math.round(level / 100 * settings.tank / avg * 10) * 10)} km`;
+  } },
+};
+const chosen = () => settings.tiles ?? Object.keys(SPECIAL);
+const tileLabel = id => SPECIAL[id]?.label ?? signal(id)?.label ?? 'Nepoznato';
 
 export function mode(v) {
   if (v[0x0C] === undefined) return ['–', 'none'];
@@ -57,14 +79,26 @@ export default {
     const right = h('section.side.mix', h('h3', 'Način rada motora'), mixName, h('div.bar.scale', h('i.tick', { style: `left:${at(1, ...MIX)}%` }), mixDot),
       h('div.ends', h('span', 'bogato'), mixValue, h('span', 'siromašno')));
 
-    const items = {};
-    const strip = h('dl.strip', [['km', 'Udaljenost'], ['time', 'Trajanje'], ['avg', 'Prosjek'], ['used', 'Potrošeno'], ['lean', 'Siromašan rad'],
-      ['coolant', 'Rashladna'], ['oil', 'Ulje motora'], ['atf', 'Ulje mjenjača'], ['volt', 'Napon'], ['fuel', 'Gorivo']].map(([k, label]) => {
-      const dd = h('dd');
-      items[k] = { dd, box: h('div', h('dt', label), dd) };
-      return items[k].box;
+    const tiles = h('div.strip.tiles');
+    const buildTiles = () => tiles.replaceChildren(...chosen().map((id, i) => {
+      const dd = h('span.dd');
+      return h('button', { onclick: () => pickTile(i) }, h('span.dt', tileLabel(id)), dd);
     }));
-    const cluster = h('div.cluster', tach, left, h('section.centre', speed, h('span.unit', 'km/h'), gear), right, strip);
+    buildTiles();
+    async function pickTile(i) {
+      if (state.v[0x0D] > 0) { toast('Pločice se mijenjaju dok auto stoji'); return; }
+      const signals = liveSignals();
+      const group = (title, list) => list.length ? h('optgroup', { label: title }, list.map(([v, t]) => h('option', { value: v }, t))) : null;
+      const sel = h('select', { ariaLabel: 'Podatak na pločici' }, group('Sažetak', Object.entries(SPECIAL).map(([k, x]) => [k, x.label])),
+        Object.entries(GROUPS).map(([g, title]) => group(title, signals.filter(id => signal(id).g === g).map(id => [String(id), signal(id).label]))).filter(Boolean));
+      sel.value = chosen()[i];
+      if (!await ask('Što će ova pločica prikazivati?', 'Postavi', false, sel) || !sel.value) return;
+      settings.tiles = chosen().map((id, j) => j === i ? sel.value : id);
+      saveSettings();
+      buildTiles();
+      tick();
+    }
+    const cluster = h('div.cluster', tach, left, h('section.centre', speed, h('span.unit', 'km/h'), gear), right, tiles);
     root.append(panel.el, cluster);
 
     const sync = () => {
@@ -81,7 +115,7 @@ export default {
       rpm.style.transform = `scaleX(${at(r ?? 0, 0, RPM_MAX) / 100})`;
       put(rpmText, num(r === undefined ? undefined : Math.round(r / 10) * 10));
       put(speed, v[0x0D] === undefined ? '–' : String(Math.round(v[0x0D])));
-      const g = v.x7e11e12 !== undefined ? format('x7e11e12', v.x7e11e12) : v[0xA4] > 0 && v[0x0D] > 0 ? String(v[0xA4]) : '';
+      const g = gearText(v);
       put(gear, g);
       gear.hidden = !g;
 
@@ -102,24 +136,11 @@ export default {
       if (l !== undefined) mixDot.style.left = at(l, ...MIX) + '%';
       put(mixValue, l === undefined || kind === 'none' ? '' : `λ ${num(l, 2)}`);
 
-      const show = (k, text, alert) => {
-        put(items[k].dd, text ?? '');
-        items[k].box.hidden = text === undefined;
-        items[k].box.dataset.level = state.alerts.find(a => a.id === alert)?.level ?? '';
-      };
-      const u = (x, d, unit) => x === undefined ? undefined : `${num(x, d)} ${unit}`;
-      show('km', u(trip.km, 1, 'km'));
-      show('time', duration(trip.seconds));
-      show('avg', avg === undefined ? '–' : u(avg, 1, 'L/100'));
-      show('used', u(trip.liters, 2, 'L'));
-      show('lean', trip.moving > 60 ? `${num(trip.lean / trip.moving * 100)} %` : '–');
-      show('coolant', u(v[0x05], 0, '°C'), 'coolant');
-      show('oil', u(v.x7e01310 ?? v[0x5C], 0, '°C'), 'oil');
-      show('atf', u(v.x7e11e1c, 0, '°C'));
-      show('volt', u(v[0x42] ?? v.volt, 1, 'V'), v[0x42] < 13 ? 'voltlow' : 'volthigh');
-      const level = v[0x2F];
-      const range = level !== undefined && avg ? level / 100 * settings.tank / avg * 100 : undefined;
-      show('fuel', level === undefined ? undefined : range ? `${num(level)} %, ${num(Math.round(range / 10) * 10)} km` : `${num(level)} %`, 'fuel');
+      chosen().forEach((id, i) => {
+        const box = tiles.children[i], x = SPECIAL[id];
+        put(box.lastChild, (x ? x.text(v, trip, avg) : v[id] === undefined ? undefined : withUnit(id, v[id])) ?? '–');
+        box.dataset.level = state.alerts.find(al => x ? x.alerts?.includes(al.id) : String(al.sig) === id)?.level ?? '';
+      });
     };
     on('conn', sync);
     on('tick', tick);

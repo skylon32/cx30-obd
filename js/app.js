@@ -8,14 +8,16 @@ import data from './views/data.js';
 import trips from './views/trips.js';
 import diag from './views/diag.js';
 import options from './views/settings.js';
+import { openHud, fullscreen } from './views/hud.js';
 
 const views = [drive, status, data, trips, diag, options];
 const roots = {}, tabs = {};
 let current = '';
 
 function applyTheme() {
+  const night = settings.theme === 'night';
   const dark = settings.theme === 'dark' || (settings.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.documentElement.dataset.theme = night ? 'night' : dark ? 'dark' : 'light';
   document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
   readColors();
 }
@@ -35,10 +37,12 @@ function go(id) {
 const dot = h('i.led'), label = h('span', { role: 'status' }), rate = h('span.rate');
 const off = h('button.quiet', { onclick: () => disconnect() }, 'Odspoji');
 const join = h('button.primary', { onclick: () => go('drive') }, 'Spoji');
+const hud = h('button.quiet', { onclick: openHud, title: 'Zrcalni prikaz za vjetrobran' }, 'HUD');
+const full = h('button.quiet', { onclick: fullscreen, title: 'Cijeli zaslon', ariaLabel: 'Cijeli zaslon' }, icon('full'));
 const banner = h('div.banner', { role: 'alert', hidden: true });
 const main = h('main');
 const nav = h('nav', { ariaLabel: 'Glavni izbornik' });
-document.body.append(h('header', dot, label, rate, h('span.gap'), join, off), nav, h('div.page', banner, main));
+document.body.append(h('header', dot, label, rate, h('span.gap'), hud, full, join, off), nav, h('div.page', banner, main));
 
 let stale = false;
 function header() {
@@ -48,6 +52,8 @@ function header() {
   off.hidden = conn === 'off';
   put(off, conn === 'on' ? 'Odspoji' : 'Odustani');
   join.hidden = conn !== 'off' || current === 'drive';
+  hud.hidden = full.hidden = conn !== 'on' || silent || current !== 'drive';
+  if (!document.fullscreenEnabled) full.hidden = true;
   rate.hidden = conn !== 'on' || silent || stale;
 }
 function alerts() {

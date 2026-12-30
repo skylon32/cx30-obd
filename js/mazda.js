@@ -40,6 +40,15 @@ const list = [
   m(0x726, 0xD928, 1, 'gume', 'Temperatura, stražnja lijeva', '°C', 0, tyre, 60),
   m(0x726, 0xD929, 1, 'gume', 'Temperatura, stražnja desna', '°C', 0, tyre, 60),
   m(0x726, 0xDD01, 3, 'servis', 'Kilometri, instrument ploča', 'km', 0, u24),
+  // potvrđeno na CX-30 iz 2021.
+  m(0x7E0, 0x0304, 2, 'struja', 'Zadani napon generatora', 'V', 1, b => u16(b) * 0.000488, 10),
+  m(0x7E0, 0x16E9, 2, 'struja', 'Izlazni napon generatora', 'V', 1, b => u16(b) / 8, 10),
+  m(0x7E0, 0x0378, 2, 'struja', 'Opterećenje generatora', '%', 0, b => u16(b) * 0.003052, 10),
+  m(0x7E0, 0x099B, 1, 'klima', 'Kompresor klime', '', 0, b => b[0], 10, { text: v => v ? 'uključen' : 'isključen' }),
+  m(0x7E0, 0x0393, 2, 'klima', 'Tlak klime', 'bar', 1, b => u16(b) * 245251 / 845473 * 0.0689476, 10),
+  m(0x7E0, 0x03B9, 2, 'klima', 'Ventilator hladnjaka', '%', 0, b => u16(b) * 40 / 13107, 10),
+  m(0x7E0, 0x03EC, 2, 'motor', 'Korekcija paljenja, cilindar 1', '°', 1, b => s16(b) / 512, 5),
+  m(0x7E0, 0x03E8, 2, 'motor', 'Prilagodba oktanu (OAR)', '', 2, b => s16(b) / 16384, 60),
   m(0x760, 0x2B00, 1, 'voznja', 'Parkirna kočnica', '', 0, b => b[0] >> 7, 60, { text: v => v ? 'zategnuta' : 'otpuštena' }),
 ];
 export const FACTORY = Object.fromEntries(list.map(x => [`x${x.req.toString(16)}${x.did.toString(16).padStart(4, '0')}`, x]));

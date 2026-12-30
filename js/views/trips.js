@@ -5,6 +5,7 @@ import * as store from '../store.js';
 import { signal, PIDS } from '../pids.js';
 import { csv } from '../elm.js';
 import { Trip } from '../fuel.js';
+import { compareTrips } from '../checks.js';
 import { Chart, clock } from '../chart.js';
 
 const DEFAULTS = ['13', 'l100', '68', '5'];
@@ -83,16 +84,24 @@ export default {
         pick.disabled = chosen.length >= 6;
         redraw();
       };
+      const others = trip.legacy ? [] : trips.filter(x => x.id !== trip.id && !x.legacy && !!x.demo === !!trip.demo);
+      const table = h('div.scroll');
+      const versus = others.length ? h('select', { ariaLabel: 'Usporedi s drugom vožnjom', onchange: () => {
+        const other = others.find(x => String(x.id) === versus.value);
+        table.replaceChildren(other ? h('table', h('thead', h('tr', ['', 'Ova vožnja', stamp(other.start), 'Razlika'].map(x => h('th', x)))),
+          h('tbody', compareTrips(t, new Trip(other)).map(r => h('tr', h('td', r.label), ...[r.a, r.b].map(x => h('td', x === undefined ? '–' : `${num(x, r.d)} ${r.unit}`)),
+            h('td', r.a === undefined || r.b === undefined ? '–' : `${r.a >= r.b ? '+' : '−'}${num(Math.abs(r.a - r.b), r.d)}`))))) : '');
+      } }, h('option', { value: '' }, 'Usporedi s…'), others.map(x => h('option', { value: x.id }, `${stamp(x.start)}, ${num(x.km, 1)} km`))) : null;
       const pick = h('select', { ariaLabel: 'Dodaj graf', onchange: () => { if (pick.value) { chosen.push(pick.value); build(); } } });
       detail.replaceChildren(h('h2', stamp(trip.start)), facts ?? h('p.note', `${rows.length} zapisa iz prve verzije dashboarda`),
-        h('div.toolbar', pick, h('button', { onclick: () => exportCsv(trip, rows) }, 'Izvezi CSV'),
+        h('div.toolbar', pick, versus ?? '', h('button', { onclick: () => exportCsv(trip, rows) }, 'Izvezi CSV'),
           h('button.danger', { onclick: async () => {
             if (state.trip.running && state.trip.start === trip.id && state.conn === 'on') { toast('Ova vožnja još traje'); return; }
             if (!await ask('Obrisati ovu vožnju? Podaci se ne mogu vratiti.', 'Obriši vožnju', true)) return;
             await deleteTrip(trip.id);
             open = null;
             refresh();
-          } }, 'Obriši')), plots);
+          } }, 'Obriši')), table, plots);
       build();
     }
     addEventListener('resize', () => { if (!root.hidden) redraw(); });

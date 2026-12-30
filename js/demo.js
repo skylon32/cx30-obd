@@ -130,8 +130,9 @@ export class DemoTransport {
     if (sid === 0x22) {
       const s = this.car();
       const known = {
-        0x7E0: { 0x1310: word((s.coolant - 6 + 40) * 100), 0x0415: word(s.off ? 0 : 150 + s.rpm / 12), 0x070D: word(38 * 16), 0x4028: [86], 0x4029: [62], 0x0519: word(740) },
+        0x7E0: { 0x1310: word((s.coolant - 6 + 40) * 100), 0x0415: word(s.off ? 0 : 150 + s.rpm / 12), 0x070D: word(38 * 16), 0x4028: [86], 0x4029: [62], 0x0519: word(740), 0x0304: word(28700), 0x16E9: word(s.off ? 100 : 113), 0x0378: word(12000), 0x099B: [1], 0x0393: word(620), 0x03B9: word(9800), 0x03EC: word(-256 & 0xFFFF), 0x03E8: word(-15000 & 0xFFFF) },
         0x7E1: { 0x1E1C: word((s.coolant - 14) * 16), 0x1E12: [s.off || s.v < 1 ? 70 : s.gear], 0x1EE4: word(Math.max(0, s.load * 2.1) * 50) },
+        0x760: { 0x2B00: [0] },
         0x723: { 0xD914: word(640 + 80 * Math.sin(s.t / 20)), 0x480D: word(2510) },
         0x726: { 0xD922: [174], 0xD923: [175], 0xD924: [170], 0xD925: [158], 0xD926: [68], 0xD927: [69], 0xD928: [66], 0xD929: [67], 0xDD01: [0, 0xA8, 0xC0] },
       }[this.target]?.[a * 256 + b];

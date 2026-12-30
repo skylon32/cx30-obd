@@ -51,7 +51,7 @@ export default {
       toast(`Nova korekcija: ${text(settings.factor)}`);
     } }, 'Izračunaj korekciju');
 
-    const theme = h('select', { onchange: () => { settings.theme = theme.value; saveSettings(); applyTheme(); } }, [['auto', 'Kao uređaj'], ['dark', 'Tamna'], ['light', 'Svijetla']].map(([v, t]) => h('option', { value: v }, t)));
+    const theme = h('select', { onchange: () => { settings.theme = theme.value; saveSettings(); applyTheme(); } }, [['auto', 'Kao uređaj'], ['dark', 'Tamna'], ['light', 'Svijetla'], ['night', 'Noćna crvena']].map(([v, t]) => h('option', { value: v }, t)));
     theme.value = settings.theme;
 
     const pre = h('pre'), conn = h('p.note');

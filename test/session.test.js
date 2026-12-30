@@ -241,7 +241,7 @@ test('tvornički podaci: samo oni koji odgovore', async () => {
   assert.equal(v.x726d922.toFixed(2), '2.40');
   assert.equal(v.x726d926, 18);
   assert.equal(v.x726dd01, 43200);
-  assert.deepEqual(await elm.readFactory(['x7604028'].map(() => 'x7602b00')), {});
+  assert.deepEqual(await elm.readFactory(['x7e00522']), {});
   assert.equal(t.target, 0x7DF);
 });
 

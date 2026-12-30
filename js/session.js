@@ -352,11 +352,15 @@ export class Elm {
       const out = {};
       if (!this.can11 || !ids.length) return out;
       const req = FACTORY[ids[0]].req;
+      let flow = false;
       const filter = req < 0x7E0;      // odgovore 7E8-7EF adapter prima i bez filtra
       if (filter && this.#filterStuck) return out;
       try {
         await this.send('ATSH' + hex(req, 3));
         if (filter && !/OK/.test(await this.send('ATCRA' + hex(req + 8, 3)) ?? '')) return out;
+        // vlastiti senzor može imati dug odgovor, a drugi moduli traže adresiran flow control
+        flow = filter && ids.some(id => FACTORY[id].custom);
+        if (flow) for (const c of ['ATFCSH' + hex(req, 3), 'ATFCSD300000', 'ATFCSM1']) await this.send(c);
         for (const id of ids) {
           const { did, n, f } = FACTORY[id];
           const text = await this.send('22' + hex(did, 4), this.timeouts.pid);
@@ -365,7 +369,7 @@ export class Elm {
           if (v !== undefined) out[id] = v;
         }
       } finally {
-        if (!this.#closed) await this.#release(filter);
+        if (!this.#closed) { if (flow) await this.send('ATFCSM0'); await this.#release(filter); }
       }
       return out;
     });

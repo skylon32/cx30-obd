@@ -1,5 +1,6 @@
 // Svi statusi auta na jednom mjestu. Bez veze prikazuje zadnje spremljeno očitanje.
-import { h, mark, num, stamp } from '../ui.js';
+import { h, mark, num, stamp, copy } from '../ui.js';
+import { reportText } from '../report.js';
 import { state, settings, on, refreshStatus } from '../live.js';
 import { withUnit, signal, GROUPS } from '../pids.js';
 import { FACTORY, MODULE_NAMES } from '../mazda.js';
@@ -20,7 +21,7 @@ function judge(id, v) {
 
 export function collect(st, v, live) {
   const groups = [];
-  const all = { ...st?.values, ...st?.factory, ...(live ? v : {}) };
+  const all = { ...st?.values, ...st?.factory, ...(live ? v : {}) };   // samo za ono što se sporo mijenja (gume, servis)
   const m = st?.monitors, d = st?.dtcs;
 
   const motor = [];
@@ -44,7 +45,7 @@ export function collect(st, v, live) {
 
   if (live) {
     const t = [];
-    const add = (id, rule, label) => all[id] !== undefined && t.push(row(label ?? signal(id).label, withUnit(id, all[id]), rule && judge(rule, all[id])));
+    const add = (id, rule, label) => v[id] !== undefined && t.push(row(label ?? signal(id).label, withUnit(id, v[id]), rule && judge(rule, v[id])));
     add(0x05, 'coolant'); add('x7e01310', 'oil'); add(0x5C, 'oil'); add('x7e11e1c'); add('x7e0070d'); add(0x3C, 'cat'); add(0x46);
     if (t.length) groups.push(['Temperature', t]);
 
@@ -53,20 +54,23 @@ export function collect(st, v, live) {
       const lo = judge('voltlow', v[0x42]), hi = judge('volthigh', v[0x42]);
       e.push(row('12 V sustav', withUnit(0x42, v[0x42]), hi === 'bad' ? hi : lo));
     }
-    for (const id of Object.keys(FACTORY)) if (FACTORY[id].g === 'struja' && all[id] !== undefined) e.push(row(FACTORY[id].label, withUnit(id, all[id])));
+    for (const id of Object.keys(FACTORY)) if (FACTORY[id].g === 'struja' && v[id] !== undefined) e.push(row(FACTORY[id].label, withUnit(id, v[id])));
     if (v[0x2F] !== undefined) e.push(row('Gorivo', `${num(v[0x2F])} %, oko ${num(v[0x2F] / 100 * settings.tank)} L`, judge('fuel', v[0x2F])));
     if (e.length) groups.push(['Energija i gorivo', e]);
   }
 
-  const known = g => Object.keys(FACTORY).filter(id => FACTORY[id].g === g && all[id] !== undefined).map(id => row(FACTORY[id].label, withUnit(id, all[id])));
-  const tyres = known('gume');
-  if (tyres.length) groups.push(['Gume', tyres]);
+  const known = (g, from = all) => Object.keys(FACTORY).filter(id => FACTORY[id].g === g && from[id] !== undefined).map(id => row(FACTORY[id].label, withUnit(id, from[id])));
+  for (const g of ['gume', 'klima', 'vlastiti']) {
+    const rows = g === 'gume' ? known(g) : live ? known(g, v) : [];
+    if (rows.length) groups.push([GROUPS[g], rows]);
+  }
 
   if (m?.monitors.length) {
-    groups.push(['Spremnost za tehnički (readiness)', m.monitors.map(x => {
+    const open = m.monitors.filter(x => !x.done).length;
+    groups.push(['Spremnost za tehnički (readiness)', [row('Ukupno', open ? `nije završeno: ${open}` : 'svi završeni', open ? 'warn' : 'ok'), ...m.monitors.map(x => {
       const c = st.cycle?.monitors.find(y => y.name === x.name);
-      return row(x.name, x.done ? 'završen' : 'nije završen', x.done ? 'ok' : 'warn', c && `Ovaj ciklus: ${c.done ? 'završen' : 'nije završen'}`);
-    })]);
+      return row(x.name, x.done ? 'završen' : 'nije završen', x.done ? 'ok' : undefined, c && `Ovaj ciklus: ${c.done ? 'završen' : 'nije završen'}`);
+    })]]);
   }
 
   const vehicle = [];
@@ -91,8 +95,16 @@ export default {
   id: 'status', title: 'Stanje', icon: 'status',
   mount(root) {
     const verdict = h('h2'), info = h('p.note'), refresh = h('button', { onclick: () => refreshStatus().catch(() => {}) }, 'Osvježi');
+    const share = h('button', { onclick: async () => {
+      const live = state.conn === 'on' && !state.silent && Date.now() - state.tickAt < 3000;
+      const text = reportText(collect(state.status, state.v, live), state.status);
+      if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+        try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; }
+      }
+      copy(text);
+    }, title: 'Bez broja šasije' }, 'Izvještaj');
     const grid = h('div.columns');
-    root.append(h('div.lead', h('div', verdict, info), refresh), grid);
+    root.append(h('div.lead', h('div', verdict, info), h('div.toolbar', share, refresh)), grid);
     let last = 0;
     const draw = () => {
       if (root.hidden) return;
@@ -109,6 +121,7 @@ export default {
       verdict.className = bad ? 'bad' : warn || (partial && st) ? 'warn' : '';
       info.textContent = state.busy ? `Čitam: ${state.busy.toLowerCase()}…` : st ? `${st.demo ? 'Demo, izmišljeni podaci. ' : ''}Statusi očitani ${stamp(st.at)}${live ? ', temperature i napon uživo' : ', bez veze s autom'}` : 'Statusi se čitaju čim se spojiš na auto.';
       refresh.disabled = !live || !!state.busy;
+      share.disabled = !groups.length || !!state.busy;
       grid.replaceChildren(...groups.map(([title, rows]) => h('section', h('h3', title), h('dl.rows', rows.map(r =>
         h('div', h('dt', r.label, r.note && h('small', r.note)), h('dd', r.value), r.level ? mark(r.level) : h('span.mark')))))));
     };

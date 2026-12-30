@@ -4,6 +4,7 @@ import { SerialTransport, BleTransport } from './transports.js';
 import { DemoTransport } from './demo.js';
 import { PIDS, STATIC, plan, signal } from './pids.js';
 import { FACTORY } from './mazda.js';
+import { activeIds, removeCustom } from './custom.js';
 import { derive, Trip, fuelSource } from './fuel.js';
 import { Alerts, armSound, beep } from './alerts.js';
 import * as store from './store.js';
@@ -14,7 +15,7 @@ const ROW = 500;                   // red u snimci svakih 0,5 s
 const RESUME = 5 * 60 * 1000;      // kraći prekid nastavlja istu vožnju
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export const settings = { factor: 1, tank: 48, sound: true, theme: 'auto', limits: {}, charts: [0x0D, 0x0C, 'lph', 0x44], ...store.load('settings', {}) };
+export const settings = { factor: 1, tank: 48, sound: true, theme: 'auto', limits: {}, charts: [0x0D, 0x0C, 'lph', 0x44], tiles: null, ...store.load('settings', {}) };
 export const saveSettings = () => store.save('settings', settings);
 
 export const state = {
@@ -33,11 +34,17 @@ export const on = (event, fn) => { (listeners[event] ??= new Set()).add(fn); ret
 const emit = (event, data) => listeners[event]?.forEach(fn => fn(data));
 
 let elm = null, transport = null, attempt = 0, alerts = new Alerts(), schedule, wakeLock;
+let factoryHeld = false;
 let closing = Promise.resolve();
 let tripId = null, pendingRows = [], unsaved = [], writing = Promise.resolve(), lastRow = {}, lastRowAt = 0, lastFlush = 0;
 export const session = () => elm;
 export const liveSignals = () => [...(state.info?.pids ?? []).filter(p => PIDS[p] && !STATIC.includes(p)), 'lph', 'l100',
-  ...(state.refNm && state.info?.pids.includes(0x62) ? ['kw'] : []), 'volt', ...(state.factory?.ids ?? []).filter(id => FACTORY[id]?.every)];
+  ...(state.refNm && state.info?.pids.includes(0x62) ? ['kw'] : []), 'volt', ...factoryIds().filter(id => FACTORY[id].every)];
+function factoryIds() { return [...(state.factory?.ids ?? []).filter(id => FACTORY[id]), ...activeIds()]; }
+
+export function dropCustom(id) { removeCustom(id); delete state.v[id]; }
+// Nadzor napona pri pokretanju traži sve vrijeme adaptera
+export const holdFactory = on => { factoryHeld = on; };
 
 function log(line) {
   state.log.push(line);
@@ -183,7 +190,7 @@ async function poll(s) {
         seen(['volt'], Number.isNaN(volt) ? {} : { volt });
         apply({ volt });
       }
-      if (got) await pollFactory(s, read, seen);
+      if (got && !factoryHeld) await pollFactory(s, read, missed, seen);
       if (elm !== s) return;
 
       empty = got ? 0 : empty + 1;
@@ -208,15 +215,23 @@ async function poll(s) {
 }
 
 // Tvornički podaci: najviše jedan modul po krugu, svaki podatak u svom ritmu
-async function pollFactory(s, read, seen) {
+async function pollFactory(s, read, missed, seen) {
   const now = Date.now();
-  const due = (state.factory?.ids ?? []).filter(id => FACTORY[id]?.every && now - (read[id] ?? 0) >= FACTORY[id].every * 1000);
+  const pace = id => {
+    if (missed[id] >= 3) return 60;                                       // ne odgovara: ne troši vrijeme na njega
+    if (id === 'x7e11e12' && !state.info.pids.includes(0xA4)) return 1;   // jedini izvor stupnja prijenosa
+    return FACTORY[id].every;
+  };
+  const due = factoryIds().filter(id => FACTORY[id].every && now - (read[id] ?? 0) >= pace(id) * 1000);
   if (!due.length) return;
   const { req } = FACTORY[due[0]];
   const ids = due.filter(id => FACTORY[id].req === req);
   ids.forEach(id => { read[id] = now; });
   const values = await s.readFactory(ids);
   if (elm !== s) return;
+  // senzor je mogao biti uklonjen dok je čitanje trajalo
+  const wanted = factoryIds();
+  for (const id of ids) if (!wanted.includes(id)) delete values[id];
   seen(ids, values);
   apply(values);
 }
@@ -365,16 +380,24 @@ export async function refreshStatus() {
 async function readFactoryStatus(s, st) {
   const demo = state.kind === 'demo';
   const vin = st.identity?.vin ?? null;
-  const known = state.factory && state.factory.demo === demo && (!vin || state.factory.vin === vin) ? state.factory.ids : null;
-  const ids = known ?? Object.keys(FACTORY);
+  const same = state.factory && state.factory.demo === demo && (!vin || state.factory.vin === vin);
+  const known = same ? state.factory.ids : [];
+  const tried = same ? [...state.factory.tried ?? known] : [], once = same ? [...state.factory.once ?? []] : [];
+  // već poznati podaci i oni koji su u katalog dodani kasnije
+  const ids = [...known, ...Object.keys(FACTORY).filter(id => !FACTORY[id].custom && !tried.includes(id) && !known.includes(id))];
   const found = {};
   for (const req of new Set(ids.map(id => FACTORY[id]?.req))) {
     if (req === undefined) continue;
-    Object.assign(found, await s.readFactory(ids.filter(id => FACTORY[id]?.req === req)));
+    const part = ids.filter(id => FACTORY[id]?.req === req);
+    Object.assign(found, await s.readFactory(part));
+    // podatak se otpisuje tek nakon dva pokušaja bez odgovora, i to samo ako se auto i dalje javlja
+    if (part.some(id => !tried.includes(id)) && await s.alive()) {
+      for (const id of part) (found[id] !== undefined || once.includes(id) ? tried : once).push(id);
+    }
   }
   st.factory = found;
-  if (!known) {
-    state.factory = { ids: Object.keys(found), at: Date.now(), demo, vin };
+  if (ids.length > known.length || !state.factory) {
+    state.factory = { ids: [...new Set([...known, ...Object.keys(found)])], tried: [...new Set(tried)], once: once.filter(id => !tried.includes(id)), at: Date.now(), demo, vin };
     if (!demo) store.save('factory', state.factory);
   }
   apply(found);
