@@ -42,11 +42,12 @@ function connectPanel() {
   const can = { serial: 'serial' in navigator, ble: 'bluetooth' in navigator };
   const option = (kind, title, text, ok, no) => h('button.option' + (ok ? '' : '.no'), { onclick: () => connect(kind), disabled: !ok },
     h('strong', title), h('span', ok ? text : no));
+  const ios = /iPhone|iPad/.test(navigator.userAgent);
   const err = h('p.error', { role: 'alert' });
   const progress = h('p.progress', { role: 'status' });
   const cancel = h('button', { onclick: () => disconnect() }, 'Odustani');
   const options = h('div.options',
-    option('serial', 'Bluetooth 3.0 adapter', 'Vgate iCar i slični. Android, Windows, Mac.', can.serial, 'Ovaj preglednik ga ne podržava. Na Androidu koristi Chrome.'),
+    option('serial', 'Bluetooth 3.0 adapter', 'Vgate iCar i slični. Android, Windows, Mac.', can.serial, ios ? 'Ne radi s iPhoneom ni u jednom pregledniku. Za iPhone treba Bluetooth LE adapter.' : 'Ovaj preglednik ga ne podržava. Na Androidu koristi Chrome.'),
     option('ble', 'Bluetooth LE adapter', 'Na iPhoneu otvori stranicu u aplikaciji Bluefy.', can.ble, 'Ovaj preglednik ga ne podržava. Na iPhoneu koristi Bluefy.'),
     h('div.links', h('button.quiet', { onclick: () => connect('demo') }, 'Demo bez auta'),
       can.serial && h('button.quiet', { onclick: () => connect('serial', { pick: true }) }, 'Odaberi drugi adapter')));

@@ -6,16 +6,31 @@ import { signal, PIDS } from '../pids.js';
 import { csv } from '../elm.js';
 import { Trip } from '../fuel.js';
 import { compareTrips } from '../checks.js';
+import { reportText, modulesText, tripFile } from '../report.js';
+import { collect } from './status.js';
 import { Chart, clock } from '../chart.js';
 
 const DEFAULTS = ['13', 'l100', '68', '5'];
 const col = (trip, id) => signal(id) ?? trip.cols?.find(c => String(c.id) === id);
 
-async function exportCsv(trip, rows) {
+function tripCsv(trip, rows) {
   const ids = [...new Set(rows.flatMap(r => Object.keys(r.v)))].filter(id => col(trip, id));
   // stare snimke imaju svoje jedinice (npr. kPa umjesto bar)
   const cols = ids.map(id => { const c = trip.cols?.find(x => String(x.id) === id) ?? signal(id); return { id, label: c.label, unit: c.unit }; });
-  const file = new File([csv(cols, rows.map(r => ({ t: new Date(r.t), v: r.v })))], `cx30_${new Date(trip.start).toISOString().slice(0, 16).replace(/[:T]/g, '-')}.csv`, { type: 'text/csv' });
+  return csv(cols, rows.map(r => ({ t: new Date(r.t), v: r.v })));
+}
+
+// Sve o jednoj vožnji u jednoj datoteci: statusi, moduli, log i svi zapisi
+async function exportAll(trip, rows) {
+  const st = !!state.status?.demo === !!trip.demo ? state.status : null;
+  save(trip, tripFile({
+    trip, status: st && reportText(collect(st, {}, false), st), modules: state.modules && modulesText(state.modules, state.factory),
+    log: await store.loadLog(trip.id), csv: tripCsv(trip, rows),
+  }), '_analiza.txt', 'text/plain');
+}
+
+async function save(trip, text, ending, type) {
+  const file = new File([text], `cx30_${new Date(trip.start).toISOString().slice(0, 16).replace(/[:T]/g, '-')}${ending}`, { type });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -94,7 +109,8 @@ export default {
       } }, h('option', { value: '' }, 'Usporedi s…'), others.map(x => h('option', { value: x.id }, `${stamp(x.start)}, ${num(x.km, 1)} km`))) : null;
       const pick = h('select', { ariaLabel: 'Dodaj graf', onchange: () => { if (pick.value) { chosen.push(pick.value); build(); } } });
       detail.replaceChildren(h('h2', stamp(trip.start)), facts ?? h('p.note', `${rows.length} zapisa iz prve verzije dashboarda`),
-        h('div.toolbar', pick, versus ?? '', h('button', { onclick: () => exportCsv(trip, rows) }, 'Izvezi CSV'),
+        h('div.toolbar', pick, versus ?? '', h('button', { onclick: () => save(trip, tripCsv(trip, rows), '.csv', 'text/csv') }, 'Izvezi CSV'),
+          trip.legacy ? '' : h('button', { onclick: () => exportAll(trip, rows).catch(e => toast(e.message)), title: 'Statusi, moduli, log i svi zapisi, bez broja šasije' }, 'Izvezi za analizu'),
           h('button.danger', { onclick: async () => {
             if (state.trip.running && state.trip.start === trip.id && state.conn === 'on') { toast('Ova vožnja još traje'); return; }
             if (!await ask('Obrisati ovu vožnju? Podaci se ne mogu vratiti.', 'Obriši vožnju', true)) return;

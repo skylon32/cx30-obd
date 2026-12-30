@@ -9,7 +9,7 @@ Otvori: https://skylon32.github.io/cx30-obd/
 - **Vožnja**: brzina, okretaji, potrošnja, način rada motora (normalna ili siromašna smjesa), sažetak vožnje; pločice se biraju dodirom, HUD za odraz u vjetrobranu, cijeli zaslon
 - **Stanje**: svi statusi auta na jednom mjestu, i bez veze (zadnje očitanje); izvještaj za kopiranje ili slanje, bez broja šasije
 - **Podaci**: svi parametri uživo, grafovi do 15 minuta
-- **Povijest**: vožnje se snimaju same; grafovi, usporedba dviju vožnji i izvoz u CSV
+- **Povijest**: vožnje se snimaju same; grafovi, usporedba dviju vožnji, izvoz u CSV i izvoz za analizu; log veze sprema se uz vožnju
 - **Dijagnostika**: greške s opisima, rezultati testova (mode 06), provjera akumulatora i punjenja, brzina prema GPS-u, popis modula, istraživanje sirovih podataka i vlastiti senzori s formulom
 - Upozorenja s podesivim granicama, tamna, svijetla i noćna crvena tema, rad bez interneta
 

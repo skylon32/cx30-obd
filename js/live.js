@@ -5,6 +5,7 @@ import { DemoTransport } from './demo.js';
 import { PIDS, STATIC, plan, signal } from './pids.js';
 import { FACTORY } from './mazda.js';
 import { activeIds, removeCustom } from './custom.js';
+import { TripLog } from './triplog.js';
 import { derive, Trip, fuelSource } from './fuel.js';
 import { Alerts, armSound, beep } from './alerts.js';
 import * as store from './store.js';
@@ -35,7 +36,8 @@ const emit = (event, data) => listeners[event]?.forEach(fn => fn(data));
 
 let elm = null, transport = null, attempt = 0, alerts = new Alerts(), schedule, wakeLock;
 let factoryHeld = false;
-let closing = Promise.resolve();
+const tripLog = new TripLog();
+let closing = null;
 let tripId = null, pendingRows = [], unsaved = [], writing = Promise.resolve(), lastRow = {}, lastRowAt = 0, lastFlush = 0;
 export const session = () => elm;
 export const liveSignals = () => [...(state.info?.pids ?? []).filter(p => PIDS[p] && !STATIC.includes(p)), 'lph', 'l100',
@@ -47,6 +49,7 @@ export function dropCustom(id) { removeCustom(id); delete state.v[id]; }
 export const holdFactory = on => { factoryHeld = on; };
 
 function log(line) {
+  tripLog.add(line);
   state.log.push(line);
   if (state.log.length > 3000) state.log.splice(0, 500);
 }
@@ -56,6 +59,7 @@ function set(patch) { Object.assign(state, patch); emit('conn'); }
 // Demo i pravi auto ne smiju dijeliti ništa što je na ekranu
 function switchSource(demo) {
   if (state.demo === demo) return;
+  tripLog.take();
   const real = key => demo ? null : store.load(key, null);
   Object.assign(state, { demo, v: {}, min: {}, max: {}, hist: {}, alerts: [], status: real('status'), modules: real('modules'), factory: real('factory') });
   emit('source'); emit('status'); emit('alerts');
@@ -70,10 +74,12 @@ export async function connect(kind, { known, pick } = {}) {
   const link = new TRANSPORTS[kind]({ known, pick });
   transport = link;
   try {
-    await closing;
+    // izbornik uređaja se mora otvoriti izravno iz dodira, zato se čeka samo ako se stara veza još zatvara
+    if (closing) await closing;
     if (mine !== attempt) return null;
     const name = await link.connect();
     if (mine !== attempt) { await link.disconnect().catch(() => {}); return null; }
+    tripLog.start();
     log('# spojeno: ' + name);
     const s = new Elm(link);
     s.log = log;
@@ -126,7 +132,10 @@ export async function disconnect(error = '') {
   state.alerts = [];
   set({ conn: 'off', message: '', busy: '', error, rate: 0, silent: false, v: {} });
   // zatvaranje mrtve veze može visjeti; novo spajanje ga čeka najviše 3 s
-  if (t) closing = Promise.race([t.disconnect().catch(() => {}), sleep(3000)]);
+  if (t) {
+    const mine = closing = Promise.race([t.disconnect().catch(() => {}), sleep(3000)]);
+    mine.then(() => { if (closing === mine) closing = null; });
+  }
   await Promise.all([closing, flush()]);
 }
 
@@ -288,8 +297,8 @@ function record(t) {
 }
 
 export async function flush() {
-  if (state.trip.running && pendingRows.length && state.trip.seconds >= 20) {
-    unsaved.push({ trip: { ...state.trip.toJSON(), id: tripId }, rows: pendingRows });
+  if (tripId && state.trip.running && (pendingRows.length || tripLog.lines.length) && state.trip.seconds >= 20) {
+    unsaved.push({ trip: { ...state.trip.toJSON(), id: tripId }, rows: pendingRows, log: tripLog.take() });
     pendingRows = [];
     lastFlush = Date.now();
   }
@@ -297,7 +306,7 @@ export async function flush() {
   return writing = writing.then(async () => {
     while (unsaved.length) {
       const next = unsaved[0];
-      try { await store.saveTrip(next.trip, next.rows); }
+      try { await store.saveTrip(next.trip, next.rows, next.log); }
       catch (e) { storageError('Vožnja se ne može spremiti: ' + (e?.message || 'nema prostora')); return; }
       unsaved = unsaved.filter(x => x !== next);
     }

@@ -5,7 +5,8 @@ import { batteryReport, SpeedCheck, compareTrips } from '../js/checks.js';
 import { csv } from '../js/elm.js';
 import { FACTORY } from '../js/mazda.js';
 import { signal, withUnit } from '../js/pids.js';
-import { reportText, modulesText } from '../js/report.js';
+import { TripLog } from '../js/triplog.js';
+import { reportText, modulesText, tripFile } from '../js/report.js';
 import { Trip } from '../js/fuel.js';
 
 test('formula senzora: prednost, zagrade, predznak, decimalni zarez', () => {
@@ -63,6 +64,26 @@ test('izvoz modula: nazivi, greške i neodgovoreni upiti', () => {
   assert.match(text, /7C1 Nepoznat modul\n- Softver: ABC-1\n- Greške: U0100-00 \(potvrđena\)/);
   assert.match(text, /726 Karoserija \(BCM\)\n- Greške: modul ne daje popis/);
   assert.match(text, /koji odgovaraju\n7E0\/1310 Motorno ulje\n\nMazdini podaci bez odgovora/);
+});
+
+test('log uz vožnju: početak cijeli, poslije samo greške i neredovite naredbe', () => {
+  const log = new TripLog(), now = new Date(2026, 0, 1, 8, 5, 9);
+  log.start();
+  for (let i = 0; i < 1000; i++) { log.add('> 010C', now); log.add('  7E8 04 41 0C 0C 80', now); }
+  assert.equal(log.take().length, 2000);
+  log.add('> 010C', now); log.add('  7E8 04 41 0C 0C 80', now);
+  log.add('> 010D', now); log.add('  CAN ERROR', now);
+  log.add('> 03', now); log.add('  7E8 02 43 00', now);
+  log.add('# veza prekinuta', now);
+  assert.deepEqual(log.take(), ['08:05:09 > 010D', '  CAN ERROR', '08:05:09 > 03', '  7E8 02 43 00', '08:05:09 # veza prekinuta']);
+  assert.deepEqual(log.take(), []);
+});
+
+test('datoteka za analizu ima sve dijelove i bez njih', () => {
+  const text = tripFile({ trip: { start: 0, end: 1 }, status: null, modules: 'M', log: ['a', 'b'], csv: '\ufeffVrijeme' });
+  assert.match(text, /STATUSI =====\nnema podataka/);
+  assert.match(text, /LOG =====\na\nb\n/);
+  assert.match(text, /CSV\) =====\nVrijeme/);
 });
 
 test('GPS: broji se samo mirna vožnja', () => {

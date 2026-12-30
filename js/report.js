@@ -32,3 +32,10 @@ export function modulesText(m, factory) {
   }
   return lines.join('\n');
 }
+
+// Jedna datoteka za analizu vožnje. CSV je zadnji, da ga se može lako izdvojiti.
+export function tripFile({ trip, status, modules, log, csv }) {
+  const part = (title, text) => `===== ${title} =====\n${text || 'nema podataka'}\n`;
+  return [part('VOŽNJA', `${stamp(trip.start)} do ${stamp(trip.end)}${trip.demo ? ', DEMO, izmišljeni podaci' : ''}\n${JSON.stringify(trip)}`),
+    part('STATUSI', status), part('MODULI', modules), part('LOG', log.join('\n')), part('ZAPISI (CSV)', csv.replace('\ufeff', ''))].join('\n');
+}

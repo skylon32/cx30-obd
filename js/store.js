@@ -24,13 +24,15 @@ async function once(stores, mode, fn) {
   });
 }
 
-// Sažetak i novi redovi u istoj transakciji
-export const saveTrip = (trip, rows = []) => tx(['trips', 'chunks'], 'readwrite', (trips, chunks) => {
+// Sažetak, novi redovi i novi dio loga u istoj transakciji
+export const saveTrip = (trip, rows = [], log = []) => tx(['trips', 'chunks'], 'readwrite', (trips, chunks) => {
   trips.put(trip);
-  if (rows.length) chunks.add({ trip: trip.id, rows });
+  if (rows.length || log.length) chunks.add({ trip: trip.id, rows, log });
 });
 export const listTrips = async () => (await tx(['trips'], 'readonly', s => s.getAll())).sort((a, b) => b.id - a.id);
-export const loadRows = async id => (await tx(['chunks'], 'readonly', s => s.index('trip').getAll(id))).flatMap(c => c.rows);
+const chunksOf = id => tx(['chunks'], 'readonly', s => s.index('trip').getAll(id));
+export const loadRows = async id => (await chunksOf(id)).flatMap(c => c.rows);
+export const loadLog = async id => (await chunksOf(id)).flatMap(c => c.log ?? []);
 // Redovi sadrže samo promjene; ovdje se dopune na pune vrijednosti (null = podatak nestao)
 export function expand(rows) {
   const now = {};
