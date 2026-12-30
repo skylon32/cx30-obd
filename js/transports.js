@@ -46,7 +46,7 @@ export class SerialTransport {
 // Poznati servisi BLE ELM327 adaptera (Vgate/vLinker i generički)
 const BLE_SERVICES = [
   'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
-  0xfff0, 0xffe0, 0x18f0,
+  ...['fff0', 'ffe0', '18f0'].map(x => `0000${x}-0000-1000-8000-00805f9b34fb`),
 ];
 
 export class BleTransport {
@@ -55,7 +55,7 @@ export class BleTransport {
 
   async connect() {
     if (!navigator.bluetooth) throw new Error('Preglednik ne podržava Web Bluetooth. Na iPhoneu otvori stranicu u aplikaciji Bluefy.');
-    this.device ??= await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES });
+    this.device ??= await this.#choose();
     this.device.addEventListener('gattserverdisconnected', () => { if (!this.closing) this.onClose?.(); }, { once: true });
     const server = await this.device.gatt.connect();
     for (const id of BLE_SERVICES) {
@@ -72,6 +72,18 @@ export class BleTransport {
     }
     await this.disconnect();
     throw new Error('Uređaj nema poznati ELM327 BLE servis');
+  }
+
+  // Preglednik istu grešku javlja za odustajanje i za izbornik koji se nije otvorio, pa se razlog uvijek ispiše
+  async #choose() {
+    try {
+      return await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES });
+    } catch (e) {
+      const wait = new Promise(r => setTimeout(r, 1000));
+      const ready = await Promise.race([Promise.resolve(navigator.bluetooth.getAvailability?.()).catch(() => undefined), wait]);
+      throw new Error((ready === false ? 'Bluetooth je isključen ili ga preglednik ne smije koristiti. Provjeri dopuštenje u postavkama uređaja.' : 'Nijedan uređaj nije odabran.')
+        + ` Preglednik javlja: ${e?.name ?? 'greška'}${e?.message ? ', ' + e.message : ''}`);
+    }
   }
 
   async write(s) {

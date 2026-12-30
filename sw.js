@@ -1,6 +1,6 @@
 // Rad bez interneta. Cijela verzija se preuzme odjednom, pa se datoteke nikad ne miješaju.
 // VERSION i FILES upisuje tools/build-sw.mjs
-const VERSION = 'cx30-3fd6123cbcd7';
+const VERSION = 'cx30-3c042f2f2c11';
 const FILES = {
   "index.html": "342da176999b",
   "styles.css": "23c47825134c",
@@ -15,13 +15,13 @@ const FILES = {
   "js/dtc-hr.js": "d5c1472ae2ea",
   "js/elm.js": "9944581c50ed",
   "js/fuel.js": "60bc16fc71af",
-  "js/live.js": "ff0ca59490f2",
+  "js/live.js": "a11a50dceb36",
   "js/mazda.js": "7e8d5dda9831",
   "js/pids.js": "b2feb5a8887e",
   "js/report.js": "ec8d8663907f",
   "js/session.js": "6641c9df03d0",
   "js/store.js": "42cb2754a8d2",
-  "js/transports.js": "c28a5397ba55",
+  "js/transports.js": "a4a0cff74523",
   "js/triplog.js": "5fd6aaac33cb",
   "js/ui.js": "63e315143b63",
   "js/views/checks.js": "44305a3a28ac",

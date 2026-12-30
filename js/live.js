@@ -70,7 +70,7 @@ export async function connect(kind, { known, pick } = {}) {
   if (kind !== 'demo') armSound(); else if (settings.sound) armSound();
   const mine = ++attempt;
   switchSource(kind === 'demo');
-  set({ conn: known ? 'reconnecting' : 'connecting', kind, error: '', message: 'Otvaram vezu s adapterom' });
+  set({ conn: known ? 'reconnecting' : 'connecting', kind, error: '', message: kind === 'ble' && !known ? 'Čekam da odabereš uređaj na popisu. Ako se popis ne otvori, pregledniku nije dopušten Bluetooth ili ga ne podržava.' : 'Otvaram vezu s adapterom' });
   const link = new TRANSPORTS[kind]({ known, pick });
   transport = link;
   try {
